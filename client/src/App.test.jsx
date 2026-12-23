@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -70,6 +71,16 @@ describe('public and protected routes', () => {
       expect(screen.getByLabelText(label)).toBeInTheDocument();
     }
     expect(screen.queryByLabelText('Dashboard navigation')).not.toBeInTheDocument();
+  });
+
+  it('uses a solid, unglowed primary button color', () => {
+    const styles = readFileSync('src/styles.css', 'utf8');
+    const primaryRule = styles.match(/\.button-primary\s*\{([^}]*)\}/);
+
+    expect(primaryRule).not.toBeNull();
+    expect(primaryRule?.[1]).toMatch(/background-color:\s*#312be8/i);
+    expect(primaryRule?.[1]).toMatch(/box-shadow:\s*none/i);
+    expect(primaryRule?.[1]).not.toMatch(/linear-gradient/);
   });
 
   it('redirects unauthenticated dashboard visitors to login', async () => {

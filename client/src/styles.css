@@ -266,13 +266,14 @@ h3 {
 }
 
 .button-primary {
-  background: linear-gradient(115deg, var(--blue), var(--indigo));
-  box-shadow: 0 8px 28px rgba(59, 91, 255, 0.22);
+  background-color: #312be8;
+  box-shadow: none;
   color: #fff;
 }
 
 .button-primary:hover:not(:disabled) {
-  box-shadow: 0 10px 32px rgba(59, 91, 255, 0.34);
+  background-color: #3b35ef;
+  box-shadow: none;
 }
 
 .button-quiet {
