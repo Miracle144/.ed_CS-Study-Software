@@ -36,7 +36,7 @@ function NavigationLinks() {
           <span>{label}</span>
         </NavLink>
       ))}
-      {user.role === 'admin' && (
+      {(user.role === 'admin' || user.role === 'content_manager') && (
         <NavLink
           className={({ isActive }) => `dashboard-nav-link${isActive ? ' dashboard-nav-active' : ''}`}
           to="/dashboard/admin"
@@ -94,10 +94,18 @@ export default function DashboardLayout() {
       <main className="dashboard-main">
         <header className="dashboard-topbar">
           <span className="dashboard-department">Computer Science Department</span>
-          <button className="sign-out-button" onClick={handleLogout} type="button">
-            <LogOut aria-hidden="true" size={16} />
-            Sign Out
-          </button>
+          <div className="dashboard-topbar-actions">
+            {(user.role === 'admin' || user.role === 'content_manager') && (
+              <NavLink className="admin-shortcut" to="/dashboard/admin">
+                <Shield aria-hidden="true" size={16} />
+                Admin Panel
+              </NavLink>
+            )}
+            <button className="sign-out-button" onClick={handleLogout} type="button">
+              <LogOut aria-hidden="true" size={16} />
+              Sign Out
+            </button>
+          </div>
         </header>
         {logoutError && <p className="dashboard-action-error" role="alert">{logoutError}</p>}
         <div className="dashboard-content">

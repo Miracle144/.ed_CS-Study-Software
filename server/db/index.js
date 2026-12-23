@@ -2,7 +2,14 @@ const path = require('node:path');
 const dotenv = require('dotenv');
 const { Pool } = require('pg');
 
-dotenv.config({ path: path.resolve(__dirname, '..', '..', '.env') });
+const appRoot = path.resolve(__dirname, '..', '..');
+
+dotenv.config({
+  path: [
+    path.join(appRoot, '.env.local'),
+    path.join(appRoot, '.env'),
+  ],
+});
 
 const connectionString = process.env.DATABASE_URL;
 
