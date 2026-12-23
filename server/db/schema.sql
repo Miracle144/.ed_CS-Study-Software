@@ -19,6 +19,18 @@ CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_unique
 CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower_unique
   ON users (LOWER(username));
 
+CREATE TABLE IF NOT EXISTS payments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  reference TEXT UNIQUE NOT NULL,
+  tier TEXT NOT NULL CHECK (tier IN ('standard', 'founder')),
+  amount_kobo INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending', 'success', 'failed')),
+  paystack_response JSONB,
+  paid_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS founder_audit_log (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,

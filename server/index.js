@@ -11,26 +11,35 @@ const authRouter = require('./routes/auth');
 const coursesRouter = require('./routes/courses');
 const notesRouter = require('./routes/notes');
 const resourcesRouter = require('./routes/resources');
+const paymentsRouter = require('./routes/payments');
 
-const app = express();
-const allowedOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5173')
-  .split(',')
-  .map((origin) => origin.trim())
-  .filter(Boolean);
+function createApp({ paymentsRouter: activePaymentsRouter = paymentsRouter } = {}) {
+  const app = express();
+  const allowedOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5173')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
 
-app.use(cors({ origin: allowedOrigins }));
-app.use(express.json());
+  app.use(cors({ origin: allowedOrigins }));
+  app.use('/api/payments/webhook', express.raw({ type: 'application/json' }));
+  app.use(express.json());
 
-app.get('/api/health', (_req, res) => {
-  res.status(200).json({ status: 'ok' });
-});
+  app.get('/api/health', (_req, res) => {
+    res.status(200).json({ status: 'ok' });
+  });
 
-app.use('/api/announcements', announcementsRouter);
-app.use('/api/admin', adminRouter);
-app.use('/api/auth', authRouter);
-app.use('/api/courses', coursesRouter);
-app.use('/api/notes', notesRouter);
-app.use('/api/resources', resourcesRouter);
+  app.use('/api/announcements', announcementsRouter);
+  app.use('/api/admin', adminRouter);
+  app.use('/api/auth', authRouter);
+  app.use('/api/courses', coursesRouter);
+  app.use('/api/notes', notesRouter);
+  app.use('/api/resources', resourcesRouter);
+  app.use('/api/payments', activePaymentsRouter);
+
+  return app;
+}
+
+const app = createApp();
 
 if (require.main === module) {
   const port = Number(process.env.PORT || 3000);
@@ -39,4 +48,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app };
+module.exports = { app, createApp };

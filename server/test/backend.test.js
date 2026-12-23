@@ -28,6 +28,7 @@ test('schema defines the requested tables, account constraints, and course seeds
   const tables = [
     'users',
     'founder_audit_log',
+    'payments',
     'courses',
     'enrollments',
     'resources',
@@ -57,6 +58,15 @@ test('schema defines the requested tables, account constraints, and course seeds
   assert.match(auditTable, /granted_by\s+UUID\s+NOT NULL\s+REFERENCES users\(id\)/i);
   assert.match(auditTable, /payment_ref\s+TEXT/i);
   assert.match(auditTable, /notes\s+TEXT/i);
+  const paymentsTable = schema.match(/CREATE TABLE IF NOT EXISTS payments \([\s\S]+?\n\);/i)?.[0];
+  assert.ok(paymentsTable, 'payments table is defined');
+  assert.match(paymentsTable, /user_id\s+UUID\s+NOT NULL\s+REFERENCES users\(id\)/i);
+  assert.match(paymentsTable, /reference\s+TEXT\s+UNIQUE\s+NOT NULL/i);
+  assert.match(paymentsTable, /tier\s+TEXT\s+NOT NULL\s+CHECK \(tier IN \('standard', 'founder'\)\)/i);
+  assert.match(paymentsTable, /amount_kobo\s+INTEGER\s+NOT NULL/i);
+  assert.match(paymentsTable, /status\s+TEXT\s+NOT NULL\s+CHECK \(status IN \('pending', 'success', 'failed'\)\)/i);
+  assert.match(paymentsTable, /paystack_response\s+JSONB/i);
+  assert.match(paymentsTable, /paid_at\s+TIMESTAMPTZ/i);
 
   for (const code of ['COS 101', 'COS 103', 'STA 111', 'MTH 101', 'PHY 101', 'PHY 107']) {
     assert.ok(schema.includes(code), `missing seeded course ${code}`);
