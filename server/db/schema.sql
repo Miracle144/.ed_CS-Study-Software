@@ -1,16 +1,23 @@
 CREATE TABLE IF NOT EXISTS users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  email TEXT NOT NULL UNIQUE,
+  email TEXT NOT NULL,
+  username TEXT NOT NULL,
   password_hash TEXT NOT NULL,
-  display_name TEXT NOT NULL,
+  full_name TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'student'
     CHECK (role IN ('student', 'content_manager', 'admin')),
   tier TEXT NOT NULL DEFAULT 'free'
     CHECK (tier IN ('free', 'standard', 'founder')),
   tier_expires_at TIMESTAMPTZ,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_unique
+  ON users (LOWER(email));
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower_unique
+  ON users (LOWER(username));
 
 CREATE TABLE IF NOT EXISTS founder_audit_log (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

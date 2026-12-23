@@ -46,6 +46,11 @@ test('schema defines the requested tables, account constraints, and course seeds
   assert.match(schema, /role\s+IN\s*\('student',\s*'content_manager',\s*'admin'\)/i);
   assert.match(schema, /tier\s+IN\s*\('free',\s*'standard',\s*'founder'\)/i);
   assert.match(schema, /tier_expires_at\s+TIMESTAMPTZ\s*,/i);
+  assert.match(schema, /full_name\s+TEXT\s+NOT NULL/i);
+  assert.match(schema, /username\s+TEXT\s+NOT NULL/i);
+  assert.match(schema, /is_active\s+BOOLEAN\s+NOT NULL\s+DEFAULT TRUE/i);
+  assert.match(schema, /CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_unique\s+ON users \(LOWER\(email\)\)/i);
+  assert.match(schema, /CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower_unique\s+ON users \(LOWER\(username\)\)/i);
 
   for (const code of ['COS 101', 'COS 103', 'STA 111', 'MTH 101', 'PHY 101', 'PHY 107']) {
     assert.ok(schema.includes(code), `missing seeded course ${code}`);
