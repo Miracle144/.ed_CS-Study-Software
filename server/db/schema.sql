@@ -139,3 +139,4 @@ ON CONFLICT (code) DO UPDATE
 SET title = EXCLUDED.title,
     status = EXCLUDED.status,
     updated_at = NOW();
+
