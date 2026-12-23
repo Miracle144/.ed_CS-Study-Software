@@ -23,6 +23,55 @@ test('GET /api/health responds with an ok status', async () => {
   }
 });
 
+test('OPTIONS preflight allows the configured frontend origin and credentials', async () => {
+  const originalFrontendUrl = process.env.FRONTEND_URL;
+  process.env.FRONTEND_URL = ' https://ed-cs-study-software.onrender.com/ ';
+  const { createApp } = require('../index');
+  const server = http.createServer(createApp());
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+  try {
+    const address = server.address();
+    const response = await fetch(
+      `http://127.0.0.1:${address.port}/api/auth/register`,
+      {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://ed-cs-study-software.onrender.com',
+          'Access-Control-Request-Method': 'POST',
+          'Access-Control-Request-Headers': 'content-type,authorization',
+        },
+      },
+    );
+
+    assert.equal(response.status, 204);
+    assert.equal(
+      response.headers.get('access-control-allow-origin'),
+      'https://ed-cs-study-software.onrender.com',
+    );
+    assert.equal(response.headers.get('access-control-allow-credentials'), 'true');
+    assert.equal(
+      response.headers.get('access-control-allow-methods'),
+      'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+    );
+    assert.equal(
+      response.headers.get('access-control-allow-headers'),
+      'Content-Type,Authorization',
+    );
+  } finally {
+    await new Promise((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
+
+    if (originalFrontendUrl === undefined) {
+      delete process.env.FRONTEND_URL;
+    } else {
+      process.env.FRONTEND_URL = originalFrontendUrl;
+    }
+  }
+});
+
 test('schema defines the requested tables, account constraints, and course seeds', () => {
   const schema = fs.readFileSync(path.join(__dirname, '..', 'db', 'schema.sql'), 'utf8');
   const tables = [

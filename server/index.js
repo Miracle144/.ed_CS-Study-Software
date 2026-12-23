@@ -15,12 +15,17 @@ const paymentsRouter = require('./routes/payments');
 
 function createApp({ paymentsRouter: activePaymentsRouter = paymentsRouter } = {}) {
   const app = express();
-  const allowedOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5173')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
+  const allowedOrigin = (process.env.FRONTEND_URL || 'http://localhost:5173')
+    .trim()
+    .replace(/\/+$/, '');
 
-  app.use(cors({ origin: allowedOrigins }));
+  app.use(cors({
+    origin: allowedOrigin,
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+    optionsSuccessStatus: 204,
+  }));
   app.use('/api/payments/webhook', express.raw({ type: 'application/json' }));
   app.use(express.json());
 
