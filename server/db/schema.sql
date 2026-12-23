@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS courses (
   title TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'active'
     CHECK (status IN ('active', 'coming_soon')),
+  sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -68,10 +69,17 @@ CREATE TABLE IF NOT EXISTS resources (
   title TEXT NOT NULL,
   description TEXT,
   resource_type TEXT NOT NULL,
-  resource_url TEXT NOT NULL,
+  academic_session TEXT NOT NULL,
+  semester TEXT NOT NULL,
+  r2_object_key TEXT NOT NULL,
+  is_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  is_published BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS resources_duplicate_metadata_unique
+  ON resources (course_id, title, academic_session, resource_type);
 
 CREATE TABLE IF NOT EXISTS course_videos (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -86,7 +94,8 @@ CREATE TABLE IF NOT EXISTS course_videos (
 CREATE TABLE IF NOT EXISTS notes (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  course_id UUID NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+  course_id UUID REFERENCES courses(id) ON DELETE SET NULL,
+  resource_id UUID REFERENCES resources(id) ON DELETE SET NULL,
   title TEXT NOT NULL,
   content TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -96,6 +105,7 @@ CREATE TABLE IF NOT EXISTS notes (
 CREATE TABLE IF NOT EXISTS announcements (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  course_id UUID REFERENCES courses(id) ON DELETE SET NULL,
   title TEXT NOT NULL,
   body TEXT NOT NULL,
   published_at TIMESTAMPTZ,
@@ -127,16 +137,17 @@ CREATE TABLE IF NOT EXISTS course_waitlist (
   UNIQUE (user_id, course_id)
 );
 
-INSERT INTO courses (code, title, status)
+INSERT INTO courses (code, title, status, sort_order)
 VALUES
-  ('COS 101', 'COS 101', 'active'),
-  ('COS 103', 'COS 103', 'active'),
-  ('STA 111', 'STA 111', 'active'),
-  ('MTH 101', 'MTH 101', 'active'),
-  ('PHY 101', 'PHY 101', 'active'),
-  ('PHY 107', 'PHY 107', 'coming_soon')
+  ('COS 101', 'COS 101', 'active', 1),
+  ('COS 103', 'COS 103', 'active', 2),
+  ('STA 111', 'STA 111', 'active', 3),
+  ('MTH 101', 'MTH 101', 'active', 4),
+  ('PHY 101', 'PHY 101', 'active', 5),
+  ('PHY 107', 'PHY 107', 'coming_soon', 6)
 ON CONFLICT (code) DO UPDATE
 SET title = EXCLUDED.title,
     status = EXCLUDED.status,
+    sort_order = EXCLUDED.sort_order,
     updated_at = NOW();
 

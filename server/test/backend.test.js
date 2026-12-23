@@ -68,6 +68,31 @@ test('schema defines the requested tables, account constraints, and course seeds
   assert.match(paymentsTable, /paystack_response\s+JSONB/i);
   assert.match(paymentsTable, /paid_at\s+TIMESTAMPTZ/i);
 
+  const coursesTable = schema.match(/CREATE TABLE IF NOT EXISTS courses \([\s\S]+?\n\);/i)?.[0];
+  assert.ok(coursesTable, 'courses table is defined');
+  assert.match(coursesTable, /sort_order\s+INTEGER\s+NOT NULL/i);
+
+  const resourcesTable = schema.match(/CREATE TABLE IF NOT EXISTS resources \([\s\S]+?\n\);/i)?.[0];
+  assert.ok(resourcesTable, 'resources table is defined');
+  assert.match(resourcesTable, /academic_session\s+TEXT\s+NOT NULL/i);
+  assert.match(resourcesTable, /semester\s+TEXT\s+NOT NULL/i);
+  assert.match(resourcesTable, /r2_object_key\s+TEXT\s+NOT NULL/i);
+  assert.match(resourcesTable, /is_verified\s+BOOLEAN\s+NOT NULL\s+DEFAULT FALSE/i);
+  assert.match(resourcesTable, /is_published\s+BOOLEAN\s+NOT NULL\s+DEFAULT FALSE/i);
+  assert.match(
+    schema,
+    /CREATE UNIQUE INDEX IF NOT EXISTS resources_duplicate_metadata_unique\s+ON resources \(course_id, title, academic_session, resource_type\)/i,
+  );
+
+  const notesTable = schema.match(/CREATE TABLE IF NOT EXISTS notes \([\s\S]+?\n\);/i)?.[0];
+  assert.ok(notesTable, 'notes table is defined');
+  assert.match(notesTable, /course_id\s+UUID\s+REFERENCES courses\(id\) ON DELETE SET NULL/i);
+  assert.match(notesTable, /resource_id\s+UUID\s+REFERENCES resources\(id\) ON DELETE SET NULL/i);
+
+  const announcementsTable = schema.match(/CREATE TABLE IF NOT EXISTS announcements \([\s\S]+?\n\);/i)?.[0];
+  assert.ok(announcementsTable, 'announcements table is defined');
+  assert.match(announcementsTable, /course_id\s+UUID\s+REFERENCES courses\(id\) ON DELETE SET NULL/i);
+
   for (const code of ['COS 101', 'COS 103', 'STA 111', 'MTH 101', 'PHY 101', 'PHY 107']) {
     assert.ok(schema.includes(code), `missing seeded course ${code}`);
   }
