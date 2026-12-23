@@ -1,6 +1,16 @@
 const express = require('express');
+const multer = require('multer');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 const { z } = require('zod');
 const { requireAuth, requireRole } = require('../middleware/auth');
+const defaultR2 = require('../lib/r2');
+
+const MAX_FILE_SIZE = 25 * 1024 * 1024;
+const uploadPdf = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_FILE_SIZE, files: 1, fields: 7 },
+});
 
 const resourceSearchSchema = z.object({
   course_id: z.string().uuid().optional(),
@@ -16,7 +26,6 @@ const resourceCreateSchema = z.object({
   resource_type: z.string().trim().min(1).max(50),
   academic_session: z.string().trim().min(1).max(50),
   semester: z.string().trim().min(1).max(50),
-  r2_object_key: z.string().trim().min(1).max(1000),
   description: z.string().trim().max(2000).nullable().optional(),
 });
 
@@ -65,7 +74,24 @@ function publicResource(resource) {
   );
 }
 
-function createResourcesRouter({ getPool = () => require('../db') } = {}) {
+function sanitizeFilename(filename) {
+  return path.basename(filename, path.extname(filename))
+    .normalize('NFKD')
+    .replace(/[^\w-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 120) || 'resource';
+}
+
+function sanitizeCourseCode(code) {
+  return code.replace(/[^\w-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+}
+
+function createResourcesRouter({
+  getPool = () => require('../db'),
+  r2 = defaultR2,
+  logger = console,
+} = {}) {
   const router = express.Router();
 
   router.use(requireAuth);
@@ -114,11 +140,19 @@ function createResourcesRouter({ getPool = () => require('../db') } = {}) {
     return res.status(200).json({ resources: result.rows.map(publicResource) });
   }));
 
-  router.post('/', requireRole('admin', 'content_manager'), asyncRoute(async (req, res) => {
+  router.post('/', requireRole('admin', 'content_manager'), uploadPdf.single('file'), asyncRoute(async (req, res) => {
     const parsed = resourceCreateSchema.safeParse(req.body);
 
     if (!parsed.success) {
       return invalidRequest(res, parsed.error);
+    }
+    if (!req.file) {
+      return res.status(400).json({ error: 'A PDF file is required' });
+    }
+    if (req.file.mimetype !== 'application/pdf'
+        || req.file.buffer.length < 5
+        || req.file.buffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
+      return res.status(400).json({ error: 'File must be a valid PDF' });
     }
 
     const {
@@ -127,9 +161,31 @@ function createResourcesRouter({ getPool = () => require('../db') } = {}) {
       resource_type: resourceType,
       academic_session: academicSession,
       semester,
-      r2_object_key: r2ObjectKey,
       description,
     } = parsed.data;
+    const courseResult = await getPool().query(
+      'SELECT code FROM courses WHERE id = $1',
+      [courseId],
+    );
+    const courseCode = courseResult.rows[0]?.code;
+
+    if (!courseCode) {
+      return res.status(404).json({ error: 'Course not found' });
+    }
+
+    const r2ObjectKey = `${sanitizeCourseCode(courseCode)}/${Date.now()}-${randomUUID()}-${sanitizeFilename(req.file.originalname)}.pdf`;
+
+    try {
+      await r2.uploadPdf({
+        key: r2ObjectKey,
+        body: req.file.buffer,
+        contentType: 'application/pdf',
+      });
+    } catch (error) {
+      logger.error('R2 resource upload failed', error);
+      return res.status(502).json({ error: 'Resource file upload failed' });
+    }
+
     let result;
 
     try {
@@ -152,6 +208,13 @@ function createResourcesRouter({ getPool = () => require('../db') } = {}) {
         ],
       );
     } catch (error) {
+      try {
+        await r2.deleteObject(r2ObjectKey);
+      } catch (cleanupError) {
+        logger.error('R2 resource cleanup failed after database error', cleanupError);
+        return res.status(500).json({ error: 'Resource could not be published and uploaded file cleanup failed' });
+      }
+
       if (error.code === '23505'
           && error.constraint === 'resources_duplicate_metadata_unique') {
         return res.status(409).json({ error: 'Resource already exists' });
@@ -167,6 +230,29 @@ function createResourcesRouter({ getPool = () => require('../db') } = {}) {
     }
 
     return res.status(201).json({ resource: publicResource(resource) });
+  }));
+
+  router.get('/:id/file', asyncRoute(async (req, res) => {
+    const parsedId = resourceIdSchema.safeParse(req.params.id);
+    if (!parsedId.success) {
+      return invalidRequest(res, parsedId.error);
+    }
+
+    const result = await getPool().query(
+      `SELECT r2_object_key
+       FROM resources
+       WHERE id = $1
+         AND is_verified = TRUE
+         AND is_published = TRUE`,
+      [parsedId.data],
+    );
+    const key = result.rows[0]?.r2_object_key;
+    if (!key) {
+      return res.status(404).json({ error: 'Resource not found' });
+    }
+
+    const url = await r2.createDownloadUrl(key, 900);
+    return res.status(200).json({ url });
   }));
 
   router.post('/:id/activity', asyncRoute(async (req, res) => {
@@ -198,6 +284,18 @@ function createResourcesRouter({ getPool = () => require('../db') } = {}) {
 
     return res.status(201).json({ activity });
   }));
+
+  router.use((error, _req, res, next) => {
+    if (error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE') {
+      return res.status(413).json({ error: 'PDF file must be 25 MB or smaller' });
+    }
+    if (error instanceof multer.MulterError) {
+      return res.status(400).json({ error: 'Invalid PDF upload' });
+    }
+
+    logger.error('Resource request failed', error);
+    return res.status(500).json({ error: 'Resource request failed' });
+  });
 
   return router;
 }

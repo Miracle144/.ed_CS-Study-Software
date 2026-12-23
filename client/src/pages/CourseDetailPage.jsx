@@ -1,7 +1,6 @@
 import { ExternalLink, FileText } from 'lucide-react';
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { apiRequest } from '../lib/api';
 import useApiData from '../lib/useApiData';
 import {
   DashboardPageHeading,
@@ -9,8 +8,8 @@ import {
   ErrorState,
   InlineMessage,
   LoadingState,
-  ResourcePreviewDialog,
 } from '../components/DashboardUi';
+import useResourceFile from '../lib/useResourceFile';
 
 function ResourceCard({ resource, onOpen, opening }) {
   return (
@@ -41,28 +40,9 @@ export default function CourseDetailPage() {
   const { code = '' } = useParams();
   const { data, loading, error, retry } = useApiData(`/api/courses/${encodeURIComponent(code)}`);
   const [activeTab, setActiveTab] = useState('resources');
-  const [preview, setPreview] = useState(null);
-  const [openingId, setOpeningId] = useState(null);
-  const [actionError, setActionError] = useState('');
+  const fileState = useResourceFile();
   const resources = data?.resources || [];
   const videos = data?.videos || [];
-
-  async function openResource(resource) {
-    setOpeningId(resource.id);
-    setActionError('');
-
-    try {
-      await apiRequest(`/api/resources/${resource.id}/activity`, {
-        method: 'POST',
-        body: JSON.stringify({ activity_type: 'opened' }),
-      });
-      setPreview(resource);
-    } catch (requestError) {
-      setActionError(requestError.message);
-    } finally {
-      setOpeningId(null);
-    }
-  }
 
   if (loading) {
     return <LoadingState label="Loading course" />;
@@ -83,7 +63,14 @@ export default function CourseDetailPage() {
         eyebrow="Course materials"
         title={data.course.code}
       />
-      {actionError && <InlineMessage variant="error">{actionError}</InlineMessage>}
+      {fileState.error && <InlineMessage variant="error">{fileState.error}</InlineMessage>}
+      {fileState.fallback && (
+        <InlineMessage>
+          <a href={fileState.fallback.url} rel="noreferrer" target="_blank">
+            Open {fileState.fallback.title} PDF
+          </a>
+        </InlineMessage>
+      )}
       <div aria-label={`${data.course.code} content`} className="content-tabs" role="tablist">
         <button
           aria-label="Resources"
@@ -120,8 +107,8 @@ export default function CourseDetailPage() {
               {resources.map((resource) => (
                 <ResourceCard
                   key={resource.id}
-                  onOpen={openResource}
-                  opening={openingId === resource.id}
+                  onOpen={fileState.openResource}
+                  opening={fileState.openingId === resource.id}
                   resource={resource}
                 />
               ))}
@@ -158,7 +145,6 @@ export default function CourseDetailPage() {
           )}
         </div>
       )}
-      <ResourcePreviewDialog onClose={() => setPreview(null)} resource={preview} />
     </section>
   );
 }

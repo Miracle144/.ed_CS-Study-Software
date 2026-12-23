@@ -221,13 +221,18 @@ function PublishResource({ courses, coursesLoading }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [selectedFile, setSelectedFile] = useState(null);
 
   async function submit(event) {
     event.preventDefault();
     const form = event.currentTarget;
-    const formData = new FormData(form);
-    const body = Object.fromEntries(formData.entries());
-    if (!body.description) delete body.description;
+    if (!selectedFile) {
+      setError('Choose a PDF file before publishing.');
+      return;
+    }
+    const body = new FormData(form);
+    body.set('file', selectedFile, selectedFile.name);
+    if (!body.get('description')) body.delete('description');
 
     setSubmitting(true);
     setError('');
@@ -235,10 +240,11 @@ function PublishResource({ courses, coursesLoading }) {
     try {
       await apiRequest('/api/resources', {
         method: 'POST',
-        body: JSON.stringify(body),
+        body,
       });
       setNotice('Resource published.');
       form.reset();
+      setSelectedFile(null);
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -280,15 +286,24 @@ function PublishResource({ courses, coursesLoading }) {
             <input maxLength={50} name="semester" placeholder="First" required />
           </label>
           <label className="form-field admin-form-wide">
-            <span>R2 object key</span>
-            <input autoComplete="off" maxLength={1000} name="r2_object_key" required />
+            <span>PDF file</span>
+            <input
+              accept="application/pdf,.pdf"
+              name="file"
+              onChange={(event) => setSelectedFile(event.target.files?.[0] || null)}
+              required
+              type="file"
+            />
+            {selectedFile && (
+              <small>{selectedFile.name} · {selectedFile.size} bytes</small>
+            )}
           </label>
           <label className="form-field admin-form-wide">
             <span>Description (optional)</span>
             <textarea maxLength={2000} name="description" rows={3} />
           </label>
           <button className="button button-primary admin-form-submit" disabled={submitting} type="submit">
-            {submitting ? 'Publishing…' : 'Publish resource'}
+            {submitting ? 'Uploading…' : 'Publish resource'}
           </button>
         </form>
       )}

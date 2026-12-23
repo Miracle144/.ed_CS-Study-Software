@@ -8,8 +8,8 @@ import {
   ErrorState,
   InlineMessage,
   LoadingState,
-  ResourcePreviewDialog,
 } from '../components/DashboardUi';
+import useResourceFile from '../lib/useResourceFile';
 
 const emptyFilters = {
   course_id: '',
@@ -78,10 +78,10 @@ export default function LibraryPage() {
   const [appliedFilters, setAppliedFilters] = useState(emptyFilters);
   const queryPath = useMemo(() => resourcePath(appliedFilters), [appliedFilters]);
   const resourcesState = useApiData(queryPath);
-  const [preview, setPreview] = useState(null);
   const [completedIds, setCompletedIds] = useState(() => new Set());
   const [pendingAction, setPendingAction] = useState('');
   const [actionError, setActionError] = useState('');
+  const fileState = useResourceFile();
   const resources = resourcesState.data?.resources || [];
   const courses = coursesState.data?.courses || emptyCourses;
   const courseCodeById = useMemo(
@@ -105,11 +105,7 @@ export default function LibraryPage() {
         body: JSON.stringify({ activity_type: activityType }),
       });
 
-      if (activityType === 'opened') {
-        setPreview(resource);
-      } else {
-        setCompletedIds((current) => new Set(current).add(resource.id));
-      }
+      setCompletedIds((current) => new Set(current).add(resource.id));
     } catch (requestError) {
       setActionError(requestError.message);
     } finally {
@@ -125,6 +121,14 @@ export default function LibraryPage() {
         title="Learning Library"
       />
       {actionError && <InlineMessage variant="error">{actionError}</InlineMessage>}
+      {fileState.error && <InlineMessage variant="error">{fileState.error}</InlineMessage>}
+      {fileState.fallback && (
+        <InlineMessage>
+          <a href={fileState.fallback.url} rel="noreferrer" target="_blank">
+            Open {fileState.fallback.title} PDF
+          </a>
+        </InlineMessage>
+      )}
       {coursesState.error && (
         <InlineMessage variant="error">
           Course filters are unavailable. <button className="text-button" onClick={coursesState.retry} type="button">Retry</button>
@@ -207,8 +211,8 @@ export default function LibraryPage() {
                 completing={pendingAction === `${resource.id}:completed`}
                 key={resource.id}
                 onComplete={(entry) => logActivity(entry, 'completed')}
-                onOpen={(entry) => logActivity(entry, 'opened')}
-                opening={pendingAction === `${resource.id}:opened`}
+                onOpen={fileState.openResource}
+                opening={fileState.openingId === resource.id}
                 resource={{
                   ...resource,
                   course_code: resource.course_code || courseCodeById.get(resource.course_id),
@@ -218,7 +222,6 @@ export default function LibraryPage() {
           })}
         </div>
       )}
-      <ResourcePreviewDialog onClose={() => setPreview(null)} resource={preview} />
     </section>
   );
 }

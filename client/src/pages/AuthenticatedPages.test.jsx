@@ -1,4 +1,4 @@
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -51,8 +51,10 @@ describe('authenticated study pages', () => {
     );
   });
 
-  it('logs a resource open from course details and shows a metadata preview', async () => {
+  it('fetches a signed PDF URL and logs a resource open from course details', async () => {
     let activityBody;
+    const popup = { location: { href: '' }, close: vi.fn() };
+    vi.spyOn(window, 'open').mockReturnValue(popup);
     mockAuthenticatedApi(studentUser, async (url, options = {}) => {
       if (url.pathname === '/api/courses/COS%20101') {
         return jsonResponse({
@@ -64,6 +66,9 @@ describe('authenticated study pages', () => {
       if (url.pathname === `/api/resources/${sampleResource.id}/activity`) {
         activityBody = JSON.parse(options.body);
         return jsonResponse({ activity: { activity_type: 'opened' } }, 201);
+      }
+      if (url.pathname === `/api/resources/${sampleResource.id}/file`) {
+        return jsonResponse({ url: 'https://storage.example/lecture.pdf?signature=temporary' });
       }
       throw new Error(`Unexpected request: ${url.pathname}`);
     });
@@ -81,13 +86,20 @@ describe('authenticated study pages', () => {
     await actor.click(screen.getByRole('tab', { name: 'Resources' }));
     await actor.click(screen.getByRole('button', { name: 'Open Lecture notes' }));
 
-    expect(await screen.findByRole('dialog', { name: 'Resource preview' })).toBeInTheDocument();
-    expect(within(screen.getByRole('dialog')).getByText('Week one notes')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(popup.location.href).toBe('https://storage.example/lecture.pdf?signature=temporary');
+    });
     expect(activityBody).toEqual({ activity_type: 'opened' });
+    expect(fetch).toHaveBeenCalledWith(
+      `http://localhost:5000/api/resources/${sampleResource.id}/file`,
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: expect.any(String) }) }),
+    );
   });
 
-  it('filters library resources and records opened and completed activities', async () => {
+  it('opens a signed PDF from the library and records opened and completed activities', async () => {
     const activityTypes = [];
+    const popup = { location: { href: '' }, close: vi.fn() };
+    vi.spyOn(window, 'open').mockReturnValue(popup);
     mockAuthenticatedApi(studentUser, async (url, options = {}) => {
       if (url.pathname === '/api/courses') {
         return jsonResponse({ courses: [sampleCourse] });
@@ -98,6 +110,9 @@ describe('authenticated study pages', () => {
       if (url.pathname === `/api/resources/${sampleResource.id}/activity`) {
         activityTypes.push(JSON.parse(options.body).activity_type);
         return jsonResponse({ activity: {} }, 201);
+      }
+      if (url.pathname === `/api/resources/${sampleResource.id}/file`) {
+        return jsonResponse({ url: 'https://storage.example/library.pdf' });
       }
       throw new Error(`Unexpected request: ${url.pathname}`);
     });
@@ -116,11 +131,32 @@ describe('authenticated study pages', () => {
     });
 
     await actor.click(screen.getByRole('button', { name: 'Open Lecture notes' }));
-    expect(await screen.findByRole('dialog', { name: 'Resource preview' })).toBeInTheDocument();
+    await waitFor(() => expect(popup.location.href).toBe('https://storage.example/library.pdf'));
     await actor.click(screen.getByRole('button', { name: 'Mark Lecture notes completed' }));
 
     expect(await screen.findByRole('button', { name: 'Completed: Lecture notes' })).toBeInTheDocument();
     expect(activityTypes).toEqual(['opened', 'completed']);
+  });
+
+  it('shows a file-access error and closes the reserved tab when signing fails', async () => {
+    const popup = { location: { href: '' }, close: vi.fn() };
+    vi.spyOn(window, 'open').mockReturnValue(popup);
+    mockAuthenticatedApi(studentUser, async (url) => {
+      if (url.pathname === '/api/courses') return jsonResponse({ courses: [sampleCourse] });
+      if (url.pathname === '/api/resources') return jsonResponse({ resources: [sampleResource] });
+      if (url.pathname === `/api/resources/${sampleResource.id}/file`) {
+        return jsonResponse({ error: 'File access failed' }, 502);
+      }
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+
+    const actor = userEvent.setup();
+    renderDashboard('/dashboard/library');
+    await actor.click(await screen.findByRole('button', { name: 'Open Lecture notes' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('File access failed');
+    expect(popup.close).toHaveBeenCalledOnce();
+    expect(popup.location.href).toBe('');
   });
 
   it('creates, edits, and deletes notes through the Notes API', async () => {
@@ -211,10 +247,11 @@ describe('authenticated study pages', () => {
   it('lets content managers publish resources and announcements but hides founder tools', async () => {
     const manager = { ...studentUser, role: 'content_manager' };
     const submitted = [];
+    const pdf = new window.File(['%PDF-1.7'], 'exam guide.pdf', { type: 'application/pdf' });
     mockAuthenticatedApi(manager, async (url, options = {}) => {
       if (url.pathname === '/api/courses') return jsonResponse({ courses: [sampleCourse] });
       if (url.pathname === '/api/resources' && options.method === 'POST') {
-        submitted.push({ path: url.pathname, body: JSON.parse(options.body) });
+        submitted.push({ path: url.pathname, body: options.body });
         return jsonResponse({ resource: { id: 'new-resource', title: 'Exam guide' } }, 201);
       }
       if (url.pathname === '/api/announcements' && options.method === 'POST') {
@@ -239,8 +276,10 @@ describe('authenticated study pages', () => {
     await actor.type(screen.getByRole('textbox', { name: 'Academic session' }), '2026/2027');
     await actor.selectOptions(screen.getByRole('combobox', { name: 'Course' }), sampleCourse.id);
     await actor.type(screen.getByRole('textbox', { name: 'Semester' }), 'First');
-    await actor.type(screen.getByRole('textbox', { name: 'R2 object key' }), 'cos101/exam.pdf');
-    await actor.click(screen.getByRole('button', { name: 'Publish resource' }));
+    await actor.upload(screen.getByLabelText('PDF file'), pdf);
+    expect(screen.getByText(/exam guide\.pdf/)).toBeInTheDocument();
+    expect(screen.getByText(/8 bytes/)).toBeInTheDocument();
+    fireEvent.submit(screen.getByRole('button', { name: 'Publish resource' }).closest('form'));
     expect(await screen.findByText('Resource published.')).toBeInTheDocument();
 
     await actor.click(screen.getByRole('tab', { name: 'Post Announcement' }));
@@ -250,12 +289,19 @@ describe('authenticated study pages', () => {
     expect(await screen.findByText('Announcement posted.')).toBeInTheDocument();
 
     expect(submitted).toHaveLength(2);
-    expect(submitted[0].body).toMatchObject({
-      course_id: sampleCourse.id,
-      title: 'Exam guide',
-      resource_type: 'past_questions',
-      r2_object_key: 'cos101/exam.pdf',
-    });
+    expect(submitted[0].body).toBeInstanceOf(FormData);
+    expect(submitted[0].body.get('course_id')).toBe(sampleCourse.id);
+    expect(submitted[0].body.get('title')).toBe('Exam guide');
+    expect(submitted[0].body.get('resource_type')).toBe('past_questions');
+    expect(submitted[0].body.get('file').name).toBe('exam guide.pdf');
+    expect(fetch).toHaveBeenCalledWith(
+      'http://localhost:5000/api/resources',
+      expect.objectContaining({
+        method: 'POST',
+        body: expect.any(FormData),
+        headers: expect.not.objectContaining({ 'Content-Type': expect.anything() }),
+      }),
+    );
     expect(submitted[1].body).toMatchObject({
       title: 'Lab update',
       body: 'The lab moved to Friday.',
