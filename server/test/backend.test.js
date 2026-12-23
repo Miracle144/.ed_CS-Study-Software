@@ -51,6 +51,12 @@ test('schema defines the requested tables, account constraints, and course seeds
   assert.match(schema, /is_active\s+BOOLEAN\s+NOT NULL\s+DEFAULT TRUE/i);
   assert.match(schema, /CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_unique\s+ON users \(LOWER\(email\)\)/i);
   assert.match(schema, /CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower_unique\s+ON users \(LOWER\(username\)\)/i);
+  const auditTable = schema.match(/CREATE TABLE IF NOT EXISTS founder_audit_log \([\s\S]+?\n\);/i)?.[0];
+  assert.ok(auditTable, 'founder_audit_log table is defined');
+  assert.match(auditTable, /user_id\s+UUID\s+NOT NULL\s+REFERENCES users\(id\)/i);
+  assert.match(auditTable, /granted_by\s+UUID\s+NOT NULL\s+REFERENCES users\(id\)/i);
+  assert.match(auditTable, /payment_ref\s+TEXT/i);
+  assert.match(auditTable, /notes\s+TEXT/i);
 
   for (const code of ['COS 101', 'COS 103', 'STA 111', 'MTH 101', 'PHY 101', 'PHY 107']) {
     assert.ok(schema.includes(code), `missing seeded course ${code}`);

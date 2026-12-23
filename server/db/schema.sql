@@ -21,14 +21,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower_unique
 
 CREATE TABLE IF NOT EXISTS founder_audit_log (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  target_user_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-  actor_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
-  action TEXT NOT NULL,
-  previous_tier TEXT CHECK (previous_tier IN ('free', 'standard', 'founder')),
-  new_tier TEXT CHECK (new_tier IN ('free', 'standard', 'founder')),
-  details JSONB NOT NULL DEFAULT '{}'::JSONB,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  granted_by UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  payment_ref TEXT,
+  notes TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE INDEX IF NOT EXISTS founder_audit_log_created_at_idx
+  ON founder_audit_log (created_at DESC);
 
 CREATE TABLE IF NOT EXISTS courses (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
