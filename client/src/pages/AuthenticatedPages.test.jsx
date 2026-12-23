@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -298,6 +298,7 @@ describe('authenticated study pages', () => {
     expect(confirmationBody).toEqual({ user_id: selectedUser.id, payment_ref: 'receipt-1' });
 
     const student = { ...studentUser, role: 'student' };
+    cleanup();
     mockAuthenticatedApi(student, async () => jsonResponse({ courses: [] }));
     renderDashboard('/dashboard/admin');
     expect(await screen.findByRole('heading', { name: 'Your study space' })).toBeInTheDocument();
