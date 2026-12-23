@@ -1,5 +1,7 @@
+import { useEffect } from 'react';
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import SplashScreen from './components/SplashScreen';
 import DashboardLayout from './layouts/DashboardLayout';
 import DashboardHome from './pages/DashboardPages';
 import AdminPage from './pages/AdminPage';
@@ -16,11 +18,7 @@ function ProtectedRoute() {
   const { user, loading, error, retryRestore } = useAuth();
 
   if (loading) {
-    return (
-      <main className="session-state" role="status">
-        Restoring your session…
-      </main>
-    );
+    return <SplashScreen />;
   }
 
   if (error) {
@@ -49,6 +47,29 @@ function AdminRoute() {
     : <Navigate to="/dashboard" replace />;
 }
 
+function AppStartup() {
+  const { loading } = useAuth();
+
+  useEffect(() => {
+    if (loading) return undefined;
+
+    const splash = document.getElementById('startup-splash');
+    if (!splash) return undefined;
+
+    const removeSplash = () => splash.remove();
+    splash.classList.add('startup-splash-fading');
+    splash.addEventListener('transitionend', removeSplash, { once: true });
+    const timeoutId = window.setTimeout(removeSplash, 350);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+      splash.removeEventListener('transitionend', removeSplash);
+    };
+  }, [loading]);
+
+  return loading ? <SplashScreen /> : <AppRoutes />;
+}
+
 export function AppRoutes() {
   return (
     <Routes>
@@ -75,7 +96,7 @@ export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
-        <AppRoutes />
+        <AppStartup />
       </BrowserRouter>
     </AuthProvider>
   );

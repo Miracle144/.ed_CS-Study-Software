@@ -109,6 +109,24 @@ describe('public and protected routes', () => {
     );
   });
 
+  it('shows the branded splash while restoring a stored session', async () => {
+    localStorage.setItem('ed:auth-token:v1', 'stored-token');
+    let resolveSession;
+    fetch.mockReturnValue(new Promise((resolve) => {
+      resolveSession = resolve;
+    }));
+
+    renderApp('/dashboard');
+
+    const splash = screen.getByRole('status', { name: 'Loading .ed' });
+    expect(splash.querySelector('img')).toHaveAttribute('src', '/splash.png');
+    resolveSession(jsonResponse({ user }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Ada Student')).toBeInTheDocument();
+    });
+  });
+
   it('registers, stores the returned session, and navigates to dashboard', async () => {
     const registeredUser = { ...user, full_name: 'New Student', username: 'newstudent' };
     fetch.mockResolvedValue(jsonResponse({ token: 'new-token', user: registeredUser }, 201));
