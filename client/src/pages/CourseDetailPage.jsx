@@ -1,8 +1,9 @@
 import { ExternalLink, FileText } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import useApiData from '../lib/useApiData';
 import { apiRequest } from '../lib/api';
+import { normalizedResourceType } from '../lib/resourceTypes';
 import {
   DashboardPageHeading,
   EmptyState,
@@ -52,15 +53,21 @@ function ResourceCard({ resource, onOpen, opening }) {
   );
 }
 
-function TutorPanel({ course, resources }) {
+function TutorPanel({ course, resources, initialResourceId }) {
   const [remainingToday, setRemainingToday] = useState(null);
   const [usageLoading, setUsageLoading] = useState(true);
   const [usageError, setUsageError] = useState('');
-  const [selectedResourceId, setSelectedResourceId] = useState('');
+  const [selectedResourceId, setSelectedResourceId] = useState(initialResourceId);
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState('');
   const [requestError, setRequestError] = useState('');
   const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    if (resources.some((resource) => resource.id === initialResourceId)) {
+      setSelectedResourceId(initialResourceId);
+    }
+  }, [initialResourceId, resources]);
 
   useEffect(() => {
     let active = true;
@@ -143,7 +150,9 @@ function TutorPanel({ course, resources }) {
         <select
           aria-label="PDF context"
           onChange={(event) => setSelectedResourceId(event.target.value)}
-          value={selectedResourceId}
+          value={resources.some((resource) => resource.id === selectedResourceId)
+            ? selectedResourceId
+            : ''}
         >
           <option value="">All course PDFs</option>
           {resources.map((resource) => (
@@ -217,11 +226,24 @@ function TutorPanel({ course, resources }) {
 
 export default function CourseDetailPage() {
   const { code = '' } = useParams();
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab');
+  const requestedResourceId = searchParams.get('resourceId') || '';
   const { data, loading, error, retry } = useApiData(`/api/courses/${encodeURIComponent(code)}`);
-  const [activeTab, setActiveTab] = useState('resources');
+  const [activeTab, setActiveTab] = useState(requestedTab === 'tutor' ? 'tutor' : 'resources');
   const fileState = useResourceFile();
   const resources = data?.resources || [];
   const videos = data?.videos || [];
+  const pastQuestions = resources.filter(
+    (resource) => normalizedResourceType(resource.resource_type) === 'past_questions',
+  );
+  const courseResources = resources.filter(
+    (resource) => normalizedResourceType(resource.resource_type) !== 'past_questions',
+  );
+
+  useEffect(() => {
+    if (requestedTab === 'tutor') setActiveTab('tutor');
+  }, [requestedTab]);
 
   if (loading) {
     return <LoadingState label="Loading course" />;
@@ -276,6 +298,18 @@ export default function CourseDetailPage() {
           Videos <span>{videos.length}</span>
         </button>
         <button
+          aria-label="Past Questions"
+          aria-controls="course-past-questions-panel"
+          aria-selected={activeTab === 'past_questions'}
+          className={activeTab === 'past_questions' ? 'content-tab content-tab-active' : 'content-tab'}
+          id="course-past-questions-tab"
+          onClick={() => setActiveTab('past_questions')}
+          role="tab"
+          type="button"
+        >
+          Past Questions <span>{pastQuestions.length}</span>
+        </button>
+        <button
           aria-label="Tutor"
           aria-controls="course-tutor-panel"
           aria-selected={activeTab === 'tutor'}
@@ -290,14 +324,14 @@ export default function CourseDetailPage() {
       </div>
       {activeTab === 'resources' ? (
         <div aria-labelledby="course-resources-tab" className="tab-panel" id="course-resources-panel" role="tabpanel">
-          {resources.length === 0 ? (
+          {courseResources.length === 0 ? (
             <EmptyState
               description="Verified course resources will appear here."
               title="No resources yet"
             />
           ) : (
             <div className="study-card-list">
-              {resources.map((resource) => (
+              {courseResources.map((resource) => (
                 <ResourceCard
                   key={resource.id}
                   onOpen={fileState.openResource}
@@ -337,6 +371,31 @@ export default function CourseDetailPage() {
             </div>
           )}
         </div>
+      ) : activeTab === 'past_questions' ? (
+        <div
+          aria-labelledby="course-past-questions-tab"
+          className="tab-panel"
+          id="course-past-questions-panel"
+          role="tabpanel"
+        >
+          {pastQuestions.length === 0 ? (
+            <EmptyState
+              description="Past-question resources will appear here when they are published."
+              title="No past questions are available for this course yet."
+            />
+          ) : (
+            <div className="study-card-list">
+              {pastQuestions.map((resource) => (
+                <ResourceCard
+                  key={resource.id}
+                  onOpen={fileState.openResource}
+                  opening={fileState.openingId === resource.id}
+                  resource={resource}
+                />
+              ))}
+            </div>
+          )}
+        </div>
       ) : (
         <div
           aria-labelledby="course-tutor-tab"
@@ -344,7 +403,11 @@ export default function CourseDetailPage() {
           id="course-tutor-panel"
           role="tabpanel"
         >
-          <TutorPanel course={data.course} resources={resources} />
+          <TutorPanel
+            course={data.course}
+            initialResourceId={requestedResourceId}
+            resources={resources}
+          />
         </div>
       )}
     </section>

@@ -1,16 +1,14 @@
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useState,
   useSyncExternalStore,
 } from 'react';
+import { ThemeContext } from './theme-context-value';
 
 const THEME_STORAGE_KEY = 'ed:theme:v1';
 const themePreferences = new Set(['dark', 'light', 'system']);
-const ThemeContext = createContext(null);
 
 function readThemePreference() {
   try {
@@ -20,7 +18,6 @@ function readThemePreference() {
     return 'dark';
   }
 }
-
 function subscribeToColorScheme(onChange) {
   if (typeof window.matchMedia !== 'function') {
     return () => {};
@@ -89,12 +86,4 @@ export function ThemeProvider({ children }) {
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
-}
-
-export function useTheme() {
-  const context = useContext(ThemeContext);
-  if (!context) {
-    throw new Error('useTheme must be used within a ThemeProvider');
-  }
-  return context;
 }

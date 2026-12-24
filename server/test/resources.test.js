@@ -117,6 +117,52 @@ test('resource search applies validated filters and returns visible metadata onl
   ]);
 });
 
+test('resource search includes known file size and whether indexed chunks exist', async () => {
+  let querySql;
+  const pool = createPool(async (sql) => {
+    querySql = sql;
+    return {
+      rows: [{
+        id: RESOURCE_ID,
+        course_id: COURSE_ID,
+        title: 'Lecture notes',
+        resource_type: 'notes',
+        semester: 'first',
+        academic_session: '2026/2027',
+        file_size_bytes: '173',
+        ai_indexed: true,
+        is_verified: true,
+        is_published: true,
+      }],
+    };
+  });
+
+  await withServer(createApp(pool), async (url) => {
+    const response = await fetch(`${url}/api/resources`, {
+      headers: { Authorization: `Bearer ${token()}` },
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      resources: [{
+        id: RESOURCE_ID,
+        course_id: COURSE_ID,
+        title: 'Lecture notes',
+        resource_type: 'notes',
+        semester: 'first',
+        academic_session: '2026/2027',
+        file_size_bytes: '173',
+        ai_indexed: true,
+        is_verified: true,
+        is_published: true,
+      }],
+    });
+  });
+
+  assert.match(querySql, /file_size_bytes/i);
+  assert.match(querySql, /EXISTS\s*\(\s*SELECT 1\s+FROM resource_chunks/i);
+});
+
 test('resource upload requires an admin or content manager role', async () => {
   const pool = createPool(async () => {
     throw new Error('Unauthorized request must not query');
@@ -145,6 +191,7 @@ test('resource upload stores the PDF and returns safe verified resource metadata
         resource_type: 'notes',
         academic_session: '2026/2027',
         semester: 'first',
+        file_size_bytes: PDF_BYTES.length,
         is_verified: true,
         is_published: true,
         r2_object_key: 'COS-101/123-lecture-notes.pdf',
@@ -169,6 +216,7 @@ test('resource upload stores the PDF and returns safe verified resource metadata
     assert.equal(response.status, 201);
     assert.equal(body.resource.is_verified, true);
     assert.equal(body.resource.is_published, true);
+    assert.equal(body.resource.file_size_bytes, PDF_BYTES.length);
     assert.equal(Object.hasOwn(body.resource, 'r2_object_key'), false);
   });
 
@@ -180,6 +228,7 @@ test('resource upload stores the PDF and returns safe verified resource metadata
   assert.match(queries[1].sql, /is_published/i);
   assert.equal(queries[1].args[1], USER_ID);
   assert.equal(queries[1].args[7], uploaded.key);
+  assert.equal(queries[1].args[8], PDF_BYTES.length);
 });
 
 test('resource upload indexes normalized PDF chunks after creating the resource', async () => {
@@ -470,6 +519,30 @@ test('file URL endpoint signs only authenticated visible resources', async () =>
     assert.deepEqual(await response.json(), { url: 'https://storage.example/signed.pdf' });
   });
   assert.deepEqual(signedKeys, [{ key: 'private/COS-101/lecture.pdf', expiresIn: 900 }]);
+});
+
+test('file URL endpoint signs an attachment when download is requested', async () => {
+  let signedUrlOptions;
+  const pool = createPool(async () => (
+    { rows: [{ r2_object_key: 'private/COS-101/lecture.pdf' }] }
+  ));
+  const r2 = {
+    async createDownloadUrl(_key, _expiresIn, options) {
+      signedUrlOptions = options;
+      return 'https://storage.example/download.pdf';
+    },
+  };
+
+  await withServer(createApp(pool, r2), async (url) => {
+    const response = await fetch(`${url}/api/resources/${RESOURCE_ID}/file?download=true`, {
+      headers: { Authorization: `Bearer ${token()}` },
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { url: 'https://storage.example/download.pdf' });
+  });
+
+  assert.deepEqual(signedUrlOptions, { download: true });
 });
 
 test('file URL endpoint returns 404 for unpublished or missing resources', async () => {

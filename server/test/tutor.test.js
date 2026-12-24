@@ -312,3 +312,157 @@ test('main Express app mounts the authenticated tutor API', async () => {
     assert.equal(response.status, 401);
   });
 });
+
+test('note summaries send the full note text to the provider and consume the shared quota', async () => {
+  const statements = [];
+  let providerInput;
+  const pool = {
+    async query(sql, args) {
+      statements.push({ sql, args });
+      if (/INSERT INTO tutor_usage/i.test(sql)) {
+        return { rows: [{ message_count: 3, usage_date: '2026-12-24' }] };
+      }
+      throw new Error(`Unexpected query: ${sql}`);
+    },
+  };
+  const aiProvider = {
+    async generateReply(input) {
+      providerInput = input;
+      return 'Binary trees organize values hierarchically.';
+    },
+  };
+
+  await withServer(createApp(pool, aiProvider), async (url) => {
+    const response = await fetch(`${url}/api/tutor/summarize-note`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token()}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        title: 'Binary trees',
+        content: 'A binary tree has at most two children for each node.',
+      }),
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      summary: 'Binary trees organize values hierarchically.',
+      remainingToday: 17,
+    });
+  });
+
+  assert.match(providerInput.systemPrompt, /summar/i);
+  assert.match(providerInput.message, /Binary trees/);
+  assert.match(providerInput.message, /at most two children/);
+  assert.deepEqual(providerInput.history, []);
+  assert.match(statements[0].sql, /INSERT INTO tutor_usage/i);
+  assert.deepEqual(statements[0].args, [USER_ID, 20]);
+});
+
+test('note summaries require authentication and reject empty or oversized content', async () => {
+  let queries = 0;
+  const pool = {
+    async query() {
+      queries += 1;
+      return { rows: [] };
+    },
+  };
+
+  await withServer(createApp(pool, { async generateReply() { return 'summary'; } }), async (url) => {
+    const missingAuth = await fetch(`${url}/api/tutor/summarize-note`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Notes', content: 'Some notes.' }),
+    });
+    assert.equal(missingAuth.status, 401);
+
+    for (const content of ['', 'x'.repeat(20001)]) {
+      const response = await fetch(`${url}/api/tutor/summarize-note`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token()}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ title: 'Notes', content }),
+      });
+      assert.equal(response.status, 400);
+    }
+  });
+
+  assert.equal(queries, 0);
+});
+
+test('note summaries return 429 without calling the provider when quota is exhausted', async () => {
+  const originalLimit = process.env.TUTOR_DAILY_LIMIT;
+  process.env.TUTOR_DAILY_LIMIT = '2';
+  let providerCalls = 0;
+  const pool = {
+    async query(sql) {
+      assert.match(sql, /INSERT INTO tutor_usage/i);
+      return { rows: [] };
+    },
+  };
+
+  try {
+    await withServer(createApp(pool, {
+      async generateReply() {
+        providerCalls += 1;
+        return 'unexpected';
+      },
+    }), async (url) => {
+      const response = await fetch(`${url}/api/tutor/summarize-note`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token()}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ title: 'Notes', content: 'A complete note.' }),
+      });
+
+      assert.equal(response.status, 429);
+      assert.match((await response.json()).error, /try again tomorrow/i);
+    });
+  } finally {
+    if (originalLimit === undefined) delete process.env.TUTOR_DAILY_LIMIT;
+    else process.env.TUTOR_DAILY_LIMIT = originalLimit;
+  }
+
+  assert.equal(providerCalls, 0);
+});
+
+test('note summary provider failures release quota and do not log note content', async () => {
+  const statements = [];
+  const logs = [];
+  const pool = {
+    async query(sql, args) {
+      statements.push({ sql, args });
+      if (/INSERT INTO tutor_usage/i.test(sql)) {
+        return { rows: [{ message_count: 1, usage_date: '2026-12-24' }] };
+      }
+      if (/UPDATE tutor_usage/i.test(sql)) return { rows: [] };
+      throw new Error(`Unexpected query: ${sql}`);
+    },
+  };
+
+  await withServer(createApp(pool, {
+    async generateReply() { throw new Error('provider offline'); },
+  }, {
+    error(...args) { logs.push(args.join(' ')); },
+  }), async (url) => {
+    const response = await fetch(`${url}/api/tutor/summarize-note`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token()}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ title: 'Private title', content: 'Sensitive note content' }),
+    });
+
+    assert.equal(response.status, 502);
+  });
+
+  const release = statements.find(({ sql }) => /UPDATE tutor_usage/i.test(sql));
+  assert.deepEqual(release.args, [USER_ID, '2026-12-24']);
+  assert.equal(logs.join(' ').includes('Sensitive note content'), false);
+});

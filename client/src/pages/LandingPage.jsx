@@ -8,12 +8,15 @@ import {
   Code2,
   LockKeyhole,
   Menu,
+  Moon,
   NotebookPen,
   Sigma,
+  Sun,
   X,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import Brand from '../components/Brand';
+import { useTheme } from '../context/useTheme';
 
 const courses = [
   { code: 'COS 101', icon: Code2, tone: 'blue' },
@@ -65,6 +68,7 @@ function CourseTile({ code, icon: Icon, tone, comingSoon }) {
 
 function PublicNav() {
   const [menuOpen, setMenuOpen] = useState(false);
+  const { effectiveTheme, toggleTheme } = useTheme();
 
   function closeMenu() {
     setMenuOpen(false);
@@ -74,15 +78,6 @@ function PublicNav() {
     <header className="public-header">
       <div className="public-header-inner">
         <Brand showDepartment />
-        <button
-          aria-expanded={menuOpen}
-          aria-label={menuOpen ? 'Close menu' : 'Open menu'}
-          className="mobile-menu-toggle"
-          onClick={() => setMenuOpen((open) => !open)}
-          type="button"
-        >
-          {menuOpen ? <X size={20} /> : <Menu size={20} />}
-        </button>
         <nav aria-label="Main navigation" className={`public-nav${menuOpen ? ' public-nav-open' : ''}`}>
           <a href="#courses" onClick={closeMenu}>Courses</a>
           <a href="#library" onClick={closeMenu}>Library</a>
@@ -92,6 +87,29 @@ function PublicNav() {
             Create Account
           </Link>
         </nav>
+        <div className="public-header-actions">
+          <button
+            aria-label={`Switch to ${effectiveTheme === 'dark' ? 'light' : 'dark'} mode`}
+            aria-pressed={effectiveTheme === 'dark'}
+            className="public-theme-toggle"
+            onClick={toggleTheme}
+            type="button"
+          >
+            {effectiveTheme === 'dark'
+              ? <Sun aria-hidden="true" size={16} />
+              : <Moon aria-hidden="true" size={16} />}
+            <span>{effectiveTheme === 'dark' ? 'Light' : 'Dark'}</span>
+          </button>
+          <button
+            aria-expanded={menuOpen}
+            aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+            className="mobile-menu-toggle"
+            onClick={() => setMenuOpen((open) => !open)}
+            type="button"
+          >
+            {menuOpen ? <X size={20} /> : <Menu size={20} />}
+          </button>
+        </div>
       </div>
     </header>
   );

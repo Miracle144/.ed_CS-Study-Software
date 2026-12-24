@@ -13,7 +13,7 @@ import {
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import Brand from '../components/Brand';
 import { useAuth } from '../context/AuthContext';
-import { useTheme } from '../context/ThemeContext';
+import { useTheme } from '../context/useTheme';
 
 const dashboardTabs = [
   { label: 'Home', to: '/dashboard', icon: House, end: true },

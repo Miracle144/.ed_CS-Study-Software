@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react';
-import { FileText, Search } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Download, FileText, Search } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
-import useApiData from '../lib/useApiData';
+import { normalizedResourceType } from '../lib/resourceTypes';
 import {
   DashboardPageHeading,
   EmptyState,
@@ -9,50 +11,102 @@ import {
   InlineMessage,
   LoadingState,
 } from '../components/DashboardUi';
+import useApiData from '../lib/useApiData';
 import useResourceFile from '../lib/useResourceFile';
 
-const emptyFilters = {
-  course_id: '',
-  resource_type: '',
-  semester: '',
-  academic_session: '',
-  q: '',
-};
+const PAGE_SIZE = 12;
 const emptyCourses = [];
+const emptyResources = [];
 
-function resourcePath(filters) {
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(filters)) {
-    if (value) search.set(key, value);
-  }
-  const query = search.toString();
-  return query ? `/api/resources?${query}` : '/api/resources';
+function readableResourceType(value) {
+  const normalized = normalizedResourceType(value);
+  if (normalized === 'past_questions') return 'Past Questions';
+  return normalized
+    .split(/[_\s-]+/)
+    .filter(Boolean)
+    .map((word) => `${word[0].toUpperCase()}${word.slice(1)}`)
+    .join(' ') || 'PDF';
 }
 
-function ResourceCard({ resource, onOpen, onComplete, opening, completing, completed }) {
+function formatFileSize(value) {
+  if (value === null || value === undefined || value === '') return 'Size unavailable';
+  const bytes = Number(value);
+  if (!Number.isSafeInteger(bytes) || bytes < 0) return 'Size unavailable';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function ResourceCard({
+  resource,
+  courseCode,
+  onOpen,
+  onDownload,
+  opening,
+  downloading,
+  onComplete,
+  completing,
+  completed,
+}) {
+  const tutorHref = courseCode
+    ? `/dashboard/courses/${encodeURIComponent(courseCode)}?tab=tutor&resourceId=${encodeURIComponent(resource.id)}`
+    : null;
+
   return (
     <article className="study-card library-resource-card">
-      <div className="library-resource-heading">
-        <span className="resource-card-icon" aria-hidden="true"><FileText size={18} /></span>
-        <span className="status-badge">{resource.resource_type}</span>
+      <div className="library-resource-icon" aria-hidden="true">
+        <FileText size={20} />
       </div>
-      <div className="resource-card-content">
-        <h2>{resource.title}</h2>
-        <p>{resource.description || 'Course resource'}</p>
-        <div className="resource-badges">
-          {[resource.semester, resource.academic_session, resource.course_code]
+      <div className="library-resource-main">
+        <div className="library-resource-title-row">
+          <div>
+            <h2>{resource.title}</h2>
+            {courseCode && <span className="library-course-badge">{courseCode}</span>}
+          </div>
+          <span className="library-type-badge">{readableResourceType(resource.resource_type)}</span>
+        </div>
+        {resource.description && <p className="library-resource-description">{resource.description}</p>}
+        <div className="library-resource-metadata">
+          {[resource.academic_session, resource.semester, formatFileSize(resource.file_size_bytes)]
             .filter(Boolean)
-            .map((badge) => <span key={badge}>{badge}</span>)}
+            .map((value, index) => <span key={`${index}-${value}`}>{value}</span>)}
+          <span className={resource.ai_indexed ? 'library-indexed' : 'library-not-indexed'}>
+            {resource.ai_indexed ? 'AI Indexed' : 'Not indexed'}
+          </span>
         </div>
       </div>
       <div className="library-resource-actions">
         <button
+          aria-label={`Open ${resource.title}`}
           className="button button-outline"
           disabled={opening}
           onClick={() => onOpen(resource)}
           type="button"
         >
-          {opening ? 'Opening…' : `Open ${resource.title}`}
+          {opening ? 'Opening…' : 'Open'}
+        </button>
+        {tutorHref ? (
+          <Link
+            aria-label={`Ask AI Tutor: ${resource.title}`}
+            className="button button-quiet"
+            to={tutorHref}
+          >
+            Ask AI Tutor
+          </Link>
+        ) : (
+          <button className="button button-quiet" disabled type="button">
+            Ask AI Tutor
+          </button>
+        )}
+        <button
+          aria-label={`Download ${resource.title}`}
+          className="button button-outline library-download"
+          disabled={downloading}
+          onClick={() => onDownload(resource)}
+          type="button"
+        >
+          <Download aria-hidden="true" size={15} />
+          {downloading ? 'Downloading…' : 'Download'}
         </button>
         <button
           aria-pressed={completed}
@@ -73,38 +127,97 @@ function ResourceCard({ resource, onOpen, onComplete, opening, completing, compl
 }
 
 export default function LibraryPage() {
+  const { user } = useAuth();
   const coursesState = useApiData('/api/courses');
-  const [filters, setFilters] = useState(emptyFilters);
-  const [appliedFilters, setAppliedFilters] = useState(emptyFilters);
-  const queryPath = useMemo(() => resourcePath(appliedFilters), [appliedFilters]);
-  const resourcesState = useApiData(queryPath);
+  const resourcesState = useApiData('/api/resources');
+  const [query, setQuery] = useState('');
+  const [typeFilter, setTypeFilter] = useState('all');
+  const [courseId, setCourseId] = useState('');
+  const [session, setSession] = useState('');
+  const [semester, setSemester] = useState('');
+  const [page, setPage] = useState(1);
   const [completedIds, setCompletedIds] = useState(() => new Set());
   const [pendingAction, setPendingAction] = useState('');
   const [actionError, setActionError] = useState('');
+  const searchRef = useRef(null);
   const fileState = useResourceFile();
-  const resources = resourcesState.data?.resources || [];
+  const resources = resourcesState.data?.resources || emptyResources;
   const courses = coursesState.data?.courses || emptyCourses;
   const courseCodeById = useMemo(
     () => new Map(courses.map((course) => [course.id, course.code])),
     [courses],
   );
+  const sessions = useMemo(
+    () => [...new Set(resources.map((resource) => resource.academic_session).filter(Boolean))].sort(),
+    [resources],
+  );
+  const semesters = useMemo(
+    () => [...new Set(resources.map((resource) => resource.semester).filter(Boolean))].sort(),
+    [resources],
+  );
+  const matchingResources = useMemo(() => {
+    const searchTerm = query.trim().toLowerCase();
+    return resources.filter((resource) => {
+      const resourceCourseCode = resource.course_code || courseCodeById.get(resource.course_id) || '';
+      const searchableText = [
+        resource.title,
+        resource.description,
+        resource.resource_type,
+        resource.academic_session,
+        resource.semester,
+        resourceCourseCode,
+      ].filter(Boolean).join(' ').toLowerCase();
+      const isPastQuestions = normalizedResourceType(resource.resource_type) === 'past_questions';
+      return (!searchTerm || searchableText.includes(searchTerm))
+        && (!courseId || resource.course_id === courseId)
+        && (!session || resource.academic_session === session)
+        && (!semester || resource.semester === semester)
+        && (typeFilter === 'all'
+          || (typeFilter === 'past_questions' ? isPastQuestions : !isPastQuestions));
+    });
+  }, [courseCodeById, courseId, query, resources, semester, session, typeFilter]);
+  const pageCount = Math.max(1, Math.ceil(matchingResources.length / PAGE_SIZE));
+  const visibleResources = matchingResources.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const pageStart = matchingResources.length ? (page - 1) * PAGE_SIZE + 1 : 0;
+  const pageEnd = Math.min(page * PAGE_SIZE, matchingResources.length);
+  const canPublish = user.role === 'admin' || user.role === 'content_manager';
 
-  function updateFilter(event) {
-    const { name, value } = event.target;
-    setFilters((current) => ({ ...current, [name]: value }));
+  useEffect(() => {
+    function focusSearch(event) {
+      const isShortcut = (event.metaKey || event.ctrlKey)
+        && event.key.toLowerCase() === 'k'
+        && !event.altKey
+        && !event.shiftKey;
+      if (!isShortcut) return;
+
+      const target = event.target;
+      const isEditingText = target instanceof HTMLElement
+        && target !== searchRef.current
+        && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+      if (isEditingText) return;
+
+      event.preventDefault();
+      searchRef.current?.focus();
+    }
+
+    window.addEventListener('keydown', focusSearch);
+    return () => window.removeEventListener('keydown', focusSearch);
+  }, []);
+
+  function updateFilter(update) {
+    update();
+    setPage(1);
   }
 
-  async function logActivity(resource, activityType) {
-    const actionKey = `${resource.id}:${activityType}`;
-    setPendingAction(actionKey);
+  async function completeResource(resource) {
+    setPendingAction(resource.id);
     setActionError('');
 
     try {
       await apiRequest(`/api/resources/${resource.id}/activity`, {
         method: 'POST',
-        body: JSON.stringify({ activity_type: activityType }),
+        body: JSON.stringify({ activity_type: 'completed' }),
       });
-
       setCompletedIds((current) => new Set(current).add(resource.id));
     } catch (requestError) {
       setActionError(requestError.message);
@@ -114,18 +227,34 @@ export default function LibraryPage() {
   }
 
   return (
-    <section className="study-page">
+    <section className="study-page library-page">
       <DashboardPageHeading
-        description="Find verified notes, past questions, and course materials."
+        description="Searchable PDFs, lecture notes, and past questions."
         eyebrow="Study materials"
-        title="Learning Library"
-      />
-      {actionError && <InlineMessage variant="error">{actionError}</InlineMessage>}
+        title="Library"
+      >
+        {canPublish && (
+          <Link
+            aria-label="Upload PDF"
+            className="button button-primary library-upload-button"
+            to="/dashboard/admin"
+          >
+            + Upload PDF
+          </Link>
+        )}
+      </DashboardPageHeading>
+
       {fileState.error && <InlineMessage variant="error">{fileState.error}</InlineMessage>}
+      {actionError && <InlineMessage variant="error">{actionError}</InlineMessage>}
       {fileState.fallback && (
         <InlineMessage>
-          <a href={fileState.fallback.url} rel="noreferrer" target="_blank">
-            Open {fileState.fallback.title} PDF
+          <a
+            download={fileState.fallback.download ? '' : undefined}
+            href={fileState.fallback.url}
+            rel="noreferrer"
+            target="_blank"
+          >
+            {fileState.fallback.download ? 'Download' : 'Open'} {fileState.fallback.title} PDF
           </a>
         </InlineMessage>
       )}
@@ -134,93 +263,127 @@ export default function LibraryPage() {
           Course filters are unavailable. <button className="text-button" onClick={coursesState.retry} type="button">Retry</button>
         </InlineMessage>
       )}
-      <form
-        className="filter-panel"
-        onSubmit={(event) => {
-          event.preventDefault();
-          setAppliedFilters({ ...filters });
-        }}
-      >
-        <label className="form-field">
-          <span>Course</span>
-          <select name="course_id" onChange={updateFilter} value={filters.course_id}>
-            <option value="">All courses</option>
-            {courses.map((course) => (
-              <option key={course.id} value={course.id}>{course.code}</option>
+
+      <div className="library-controls">
+        <label className="library-search">
+          <Search aria-hidden="true" size={19} />
+          <input
+            aria-label="Search library"
+            onChange={(event) => updateFilter(() => setQuery(event.target.value))}
+            placeholder="Search resources"
+            ref={searchRef}
+            type="search"
+            value={query}
+          />
+          <kbd aria-hidden="true">⌘K</kbd>
+        </label>
+
+        <div className="library-filter-row">
+          <div aria-label="Resource types" className="library-type-filters" role="group">
+            {[
+              ['all', 'All'],
+              ['pdfs', 'PDFs'],
+              ['past_questions', 'Past Questions'],
+            ].map(([value, label]) => (
+              <button
+                aria-pressed={typeFilter === value}
+                className={typeFilter === value ? 'library-filter-pill library-filter-pill-active' : 'library-filter-pill'}
+                key={value}
+                onClick={() => updateFilter(() => setTypeFilter(value))}
+                type="button"
+              >
+                {label}
+              </button>
             ))}
-          </select>
-        </label>
-        <label className="form-field">
-          <span>Resource type</span>
-          <input
-            name="resource_type"
-            onChange={updateFilter}
-            placeholder="Any type"
-            value={filters.resource_type}
-          />
-        </label>
-        <label className="form-field">
-          <span>Semester</span>
-          <input
-            name="semester"
-            onChange={updateFilter}
-            placeholder="Any semester"
-            value={filters.semester}
-          />
-        </label>
-        <label className="form-field">
-          <span>Academic session</span>
-          <input
-            name="academic_session"
-            onChange={updateFilter}
-            placeholder="Any session"
-            value={filters.academic_session}
-          />
-        </label>
-        <label className="form-field library-search-field">
-          <span>Search resources</span>
-          <span className="filter-search-input">
-            <Search aria-hidden="true" size={16} />
-            <input
-              name="q"
-              onChange={updateFilter}
-              placeholder="Search titles and descriptions"
-              value={filters.q}
-            />
-          </span>
-        </label>
-        <button className="button button-primary filter-submit" type="submit">Apply filters</button>
-      </form>
+          </div>
+          <span aria-hidden="true" className="library-filter-divider" />
+          <label className="library-select-pill">
+            <span>Course:</span>
+            <select
+              aria-label="Course filter"
+              onChange={(event) => updateFilter(() => setCourseId(event.target.value))}
+              value={courseId}
+            >
+              <option value="">All</option>
+              {courses.map((course) => (
+                <option key={course.id} value={course.id}>{course.code}</option>
+              ))}
+            </select>
+          </label>
+          <label className="library-select-pill">
+            <span>Session:</span>
+            <select
+              aria-label="Session filter"
+              onChange={(event) => updateFilter(() => setSession(event.target.value))}
+              value={session}
+            >
+              <option value="">All</option>
+              {sessions.map((value) => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </label>
+          <label className="library-select-pill">
+            <span>Semester:</span>
+            <select
+              aria-label="Semester filter"
+              onChange={(event) => updateFilter(() => setSemester(event.target.value))}
+              value={semester}
+            >
+              <option value="">All</option>
+              {semesters.map((value) => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </label>
+        </div>
+      </div>
 
       {resourcesState.loading ? (
-        <LoadingState label="Loading resources" />
+        <LoadingState label="Loading library resources" />
       ) : resourcesState.error ? (
         <ErrorState error={resourcesState.error} onRetry={resourcesState.retry} />
-      ) : resources.length === 0 ? (
+      ) : matchingResources.length === 0 ? (
         <EmptyState
-          description="Try changing your filters or check back when more resources are published."
-          title="No resources found"
+          description="Try changing your search or filters, or check back when more resources are published."
+          title={resources.length ? 'No matching resources' : 'No resources yet'}
         />
       ) : (
-        <div className="study-card-grid library-card-grid">
-          {resources.map((resource) => {
-            const completed = completedIds.has(resource.id);
-            return (
+        <>
+          <div aria-live="polite" className="library-resource-list">
+            {visibleResources.map((resource) => (
               <ResourceCard
-                completed={completed}
-                completing={pendingAction === `${resource.id}:completed`}
+                courseCode={resource.course_code || courseCodeById.get(resource.course_id)}
+                downloading={fileState.downloadingId === resource.id}
                 key={resource.id}
-                onComplete={(entry) => logActivity(entry, 'completed')}
+                onDownload={fileState.downloadResource}
                 onOpen={fileState.openResource}
                 opening={fileState.openingId === resource.id}
-                resource={{
-                  ...resource,
-                  course_code: resource.course_code || courseCodeById.get(resource.course_id),
-                }}
+                onComplete={completeResource}
+                completing={pendingAction === resource.id}
+                completed={completedIds.has(resource.id)}
+                resource={resource}
               />
-            );
-          })}
-        </div>
+            ))}
+          </div>
+          <footer className="library-pagination">
+            <p>Showing {pageStart}–{pageEnd} of {matchingResources.length} resources</p>
+            <div>
+              <button
+                className="button button-outline"
+                disabled={page === 1}
+                onClick={() => setPage((current) => Math.max(1, current - 1))}
+                type="button"
+              >
+                Previous page
+              </button>
+              <button
+                className="button button-outline"
+                disabled={page >= pageCount}
+                onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
+                type="button"
+              >
+                Next page
+              </button>
+            </div>
+          </footer>
+        </>
       )}
     </section>
   );

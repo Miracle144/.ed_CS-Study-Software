@@ -60,11 +60,15 @@ async function deleteObject(key) {
   }));
 }
 
-async function createDownloadUrl(key, expiresIn = 900) {
+async function createDownloadUrl(key, expiresIn = 900, { download = false } = {}) {
   const config = getConfig();
   return getSignedUrl(
     getClient(config),
-    new GetObjectCommand({ Bucket: config.bucket, Key: key }),
+    new GetObjectCommand({
+      Bucket: config.bucket,
+      Key: key,
+      ...(download ? { ResponseContentDisposition: 'attachment' } : {}),
+    }),
     { expiresIn },
   );
 }

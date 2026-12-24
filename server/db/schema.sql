@@ -72,6 +72,8 @@ CREATE TABLE IF NOT EXISTS resources (
   academic_session TEXT NOT NULL,
   semester TEXT NOT NULL,
   r2_object_key TEXT NOT NULL,
+  file_size_bytes BIGINT CONSTRAINT resources_file_size_bytes_nonnegative
+    CHECK (file_size_bytes >= 0),
   is_verified BOOLEAN NOT NULL DEFAULT FALSE,
   is_published BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

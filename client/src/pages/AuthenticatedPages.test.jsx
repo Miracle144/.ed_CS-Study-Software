@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -26,7 +26,13 @@ describe('authenticated study pages', () => {
         return jsonResponse({
           courses: [
             sampleCourse,
-            { ...sampleCourse, id: 'course-phy107', code: 'PHY 107', status: 'coming_soon' },
+            {
+              ...sampleCourse,
+              id: 'course-phy107',
+              code: 'PHY 107',
+              title: 'General Physics Practical I',
+              status: 'coming_soon',
+            },
           ],
         });
       }
@@ -39,16 +45,125 @@ describe('authenticated study pages', () => {
     const actor = userEvent.setup();
     renderDashboard('/dashboard/courses');
 
-    expect(await screen.findByRole('heading', { name: 'Courses' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Courses Overview' })).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'COS 101' })).toBeInTheDocument();
-    expect(screen.getByText('Coming Soon')).toBeInTheDocument();
-    await actor.click(screen.getByRole('button', { name: 'Notify Me' }));
+    expect(screen.getAllByText('Coming Soon')).toHaveLength(2);
+    await actor.click(screen.getByRole('switch', { name: 'Waitlist notifications for PHY 107' }));
 
-    expect(await screen.findByRole('button', { name: 'Leave waitlist' })).toBeInTheDocument();
+    expect(await screen.findByRole('switch', { name: 'Waitlist notifications for PHY 107' }))
+      .toHaveAttribute('aria-checked', 'true');
+    expect(await screen.findByRole('status')).toHaveTextContent('Waitlist updated');
     expect(fetch).toHaveBeenCalledWith(
       'http://localhost:5000/api/courses/course-phy107/waitlist',
       expect.objectContaining({ method: 'POST' }),
     );
+  });
+
+  it('searches and filters the catalog without changing the course API request', async () => {
+    const courses = [
+      { ...sampleCourse, title: 'Introduction to Computer Science' },
+      {
+        ...sampleCourse,
+        id: 'course-sta111',
+        code: 'STA 111',
+        title: 'Probability & Statistics',
+        sort_order: 2,
+      },
+      {
+        ...sampleCourse,
+        id: 'course-phy107',
+        code: 'PHY 107',
+        title: 'General Physics Practical I',
+        status: 'coming_soon',
+        sort_order: 3,
+      },
+    ];
+    mockAuthenticatedApi(studentUser, async (url) => {
+      if (url.pathname === '/api/courses') return jsonResponse({ courses });
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+
+    const actor = userEvent.setup();
+    renderDashboard('/dashboard/courses');
+
+    expect(await screen.findByRole('heading', { name: 'Introduction to Computer Science' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Probability & Statistics' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'General Physics Practical I' })).toBeInTheDocument();
+
+    await actor.click(screen.getByRole('button', { name: 'Active' }));
+    expect(screen.getByRole('heading', { name: 'Introduction to Computer Science' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'General Physics Practical I' })).not.toBeInTheDocument();
+
+    await actor.click(screen.getByRole('button', { name: 'Coming Soon' }));
+    expect(screen.getByRole('heading', { name: 'General Physics Practical I' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Introduction to Computer Science' })).not.toBeInTheDocument();
+
+    await actor.click(screen.getByRole('button', { name: 'All Courses' }));
+    await actor.type(screen.getByRole('searchbox', { name: 'Search courses' }), 'statistics');
+    expect(screen.getByRole('heading', { name: 'Probability & Statistics' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Introduction to Computer Science' })).not.toBeInTheDocument();
+
+    await actor.click(screen.getByRole('button', { name: 'Coming Soon' }));
+    expect(screen.getByRole('heading', { name: 'No courses match your filters' })).toBeInTheDocument();
+  });
+
+  it('disables the waitlist switch while its request is pending', async () => {
+    let finishWaitlist;
+    mockAuthenticatedApi(studentUser, async (url) => {
+      if (url.pathname === '/api/courses') {
+        return jsonResponse({
+          courses: [{
+            ...sampleCourse,
+            id: 'course-phy107',
+            code: 'PHY 107',
+            title: 'General Physics Practical I',
+            status: 'coming_soon',
+          }],
+        });
+      }
+      if (url.pathname === '/api/courses/course-phy107/waitlist') {
+        return new Promise((resolve) => {
+          finishWaitlist = () => resolve(jsonResponse({ on_waitlist: true }));
+        });
+      }
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+
+    renderDashboard('/dashboard/courses');
+
+    const waitlistSwitch = await screen.findByRole('switch', {
+      name: 'Waitlist notifications for PHY 107',
+    });
+    fireEvent.click(waitlistSwitch);
+
+    expect(waitlistSwitch).toBeDisabled();
+    expect(screen.getByText('Updating…')).toBeInTheDocument();
+    await act(async () => finishWaitlist());
+    await waitFor(() => expect(waitlistSwitch).toHaveAttribute('aria-checked', 'true'));
+  });
+
+  it('shows a waitlist request error without changing the current state', async () => {
+    mockAuthenticatedApi(studentUser, async (url) => {
+      if (url.pathname === '/api/courses') {
+        return jsonResponse({
+          courses: [{ ...sampleCourse, id: 'course-phy107', code: 'PHY 107', status: 'coming_soon' }],
+        });
+      }
+      if (url.pathname === '/api/courses/course-phy107/waitlist') {
+        return jsonResponse({ error: 'Waitlist unavailable' }, 503);
+      }
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+
+    const actor = userEvent.setup();
+    renderDashboard('/dashboard/courses');
+
+    await actor.click(await screen.findByRole('switch', { name: 'Waitlist notifications for PHY 107' }));
+
+    expect(await screen.findByText('Waitlist unavailable')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Waitlist notifications for PHY 107' }))
+      .toHaveAttribute('aria-checked', 'false');
   });
 
   it('fetches a signed PDF URL and logs a resource open from course details', async () => {
@@ -94,6 +209,53 @@ describe('authenticated study pages', () => {
       `http://localhost:5000/api/resources/${sampleResource.id}/file`,
       expect.objectContaining({ headers: expect.objectContaining({ Authorization: expect.any(String) }) }),
     );
+  });
+
+  it('shows past-question resources separately and preserves the resource and video tabs', async () => {
+    const pastQuestion = {
+      ...sampleResource,
+      id: 'resource-past-questions',
+      title: 'Past Question Pack',
+      resource_type: ' past_questions ',
+    };
+    mockAuthenticatedApi(studentUser, async (url) => {
+      if (url.pathname === '/api/courses/COS%20101') {
+        return jsonResponse({
+          course: sampleCourse,
+          resources: [sampleResource, pastQuestion],
+          videos: [{ id: 'video-1', title: 'Intro lecture', video_url: 'https://video.example/intro' }],
+        });
+      }
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+
+    const actor = userEvent.setup();
+    renderDashboard('/dashboard/courses/COS%20101');
+    await actor.click(await screen.findByRole('tab', { name: 'Past Questions' }));
+    expect(await screen.findByRole('heading', { name: 'Past Question Pack' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Lecture notes' })).not.toBeInTheDocument();
+
+    await actor.click(screen.getByRole('tab', { name: 'Resources' }));
+    expect(screen.getByRole('heading', { name: 'Lecture notes' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Past Question Pack' })).not.toBeInTheDocument();
+    await actor.click(screen.getByRole('tab', { name: 'Videos' }));
+    expect(screen.getByRole('link', { name: 'Intro lecture' })).toBeInTheDocument();
+  });
+
+  it('shows an empty state when a course has no past-question resources', async () => {
+    mockAuthenticatedApi(studentUser, async (url) => {
+      if (url.pathname === '/api/courses/COS%20101') {
+        return jsonResponse({ course: sampleCourse, resources: [sampleResource], videos: [] });
+      }
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+
+    const actor = userEvent.setup();
+    renderDashboard('/dashboard/courses/COS%20101');
+    await actor.click(await screen.findByRole('tab', { name: 'Past Questions' }));
+
+    expect(await screen.findByText('No past questions are available for this course yet.'))
+      .toBeInTheDocument();
   });
 
   it('uses the course Tutor tab and shows a cited reply and remaining quota', async () => {
@@ -190,15 +352,9 @@ describe('authenticated study pages', () => {
     const actor = userEvent.setup();
     renderDashboard('/dashboard/library');
 
-    expect(await screen.findByRole('heading', { name: 'Learning Library' })).toBeInTheDocument();
-    await actor.type(screen.getByRole('textbox', { name: 'Search resources' }), 'binary');
-    await actor.click(screen.getByRole('button', { name: 'Apply filters' }));
-    await waitFor(() => {
-      expect(fetch).toHaveBeenCalledWith(
-        expect.stringContaining('/api/resources?q=binary'),
-        expect.anything(),
-      );
-    });
+    expect(await screen.findByRole('heading', { name: 'Library' })).toBeInTheDocument();
+    await actor.type(screen.getByRole('searchbox', { name: 'Search library' }), 'week one');
+    expect(await screen.findByRole('heading', { name: 'Lecture notes' })).toBeInTheDocument();
 
     await actor.click(screen.getByRole('button', { name: 'Open Lecture notes' }));
     await waitFor(() => expect(popup.location.href).toBe('https://storage.example/library.pdf'));
@@ -242,6 +398,7 @@ describe('authenticated study pages', () => {
     mockAuthenticatedApi(studentUser, async (url, options = {}) => {
       requests.push({ path: url.pathname, method: options.method || 'GET' });
       if (url.pathname === '/api/courses') return jsonResponse({ courses: [sampleCourse] });
+      if (url.pathname === '/api/resources') return jsonResponse({ resources: [sampleResource] });
       if (url.pathname === '/api/notes' && !options.method) {
         return jsonResponse({ notes: savedNote ? [savedNote] : [] });
       }
@@ -264,24 +421,30 @@ describe('authenticated study pages', () => {
     const actor = userEvent.setup();
     renderDashboard('/dashboard/notes');
 
-    expect(await screen.findByRole('heading', { name: 'My Notes' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Notes' })).toBeInTheDocument();
+    await actor.click(screen.getByRole('button', { name: 'New Note' }));
     await actor.type(screen.getByRole('textbox', { name: 'Note title' }), 'Revision');
     await actor.type(screen.getByRole('textbox', { name: 'Note content' }), 'Binary trees');
-    await actor.selectOptions(screen.getByRole('combobox', { name: 'Course (optional)' }), sampleCourse.id);
+    await actor.selectOptions(screen.getByRole('combobox', { name: 'Course' }), sampleCourse.id);
     await actor.click(screen.getByRole('button', { name: 'Save note' }));
 
-    expect(await screen.findByText('Revision')).toBeInTheDocument();
-    await actor.click(screen.getByRole('button', { name: 'Edit Revision' }));
+    expect(await screen.findByRole('button', { name: 'Select note: Revision' }))
+      .toBeInTheDocument();
+    await actor.click(screen.getByRole('button', { name: 'Select note: Revision' }));
     const content = screen.getByRole('textbox', { name: 'Note content' });
     await actor.clear(content);
     await actor.type(content, 'Updated binary trees');
     await actor.click(screen.getByRole('button', { name: 'Save changes' }));
-    expect(await screen.findByText('Updated binary trees')).toBeInTheDocument();
+    await waitFor(() => expect(content).toHaveValue('Updated binary trees'));
 
     await actor.click(screen.getByRole('button', { name: 'Delete Revision' }));
-    await waitFor(() => expect(screen.queryByText('Revision')).not.toBeInTheDocument());
-    expect(requests.map(({ method }) => method)).toEqual(['GET', 'GET', 'POST', 'PATCH', 'DELETE']);
-  });
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Select note: Revision' }))
+        .not.toBeInTheDocument();
+    });
+    expect(requests.map(({ method }) => method))
+      .toEqual(['GET', 'GET', 'GET', 'POST', 'PATCH', 'DELETE']);
+  }, 10000);
 
   it('marks an unread announcement read only after the API confirms it', async () => {
     const announcement = {
@@ -350,13 +513,16 @@ describe('authenticated study pages', () => {
     expect(screen.getByText(/exam guide\.pdf/)).toBeInTheDocument();
     expect(screen.getByText(/8 bytes/)).toBeInTheDocument();
     fireEvent.submit(screen.getByRole('button', { name: 'Publish resource' }).closest('form'));
-    expect(await screen.findByText('Resource published.')).toBeInTheDocument();
+    expect(await screen.findByRole('status')).toHaveTextContent('Resource uploaded');
+    expect(screen.queryByText('Resource published.')).not.toBeInTheDocument();
 
     await actor.click(screen.getByRole('tab', { name: 'Post Announcement' }));
     await actor.type(screen.getByRole('textbox', { name: 'Announcement title' }), 'Lab update');
     await actor.type(screen.getByRole('textbox', { name: 'Announcement body' }), 'The lab moved to Friday.');
     await actor.click(screen.getByRole('button', { name: 'Post announcement' }));
-    expect(await screen.findByText('Announcement posted.')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent('Announcement posted');
+    });
 
     expect(submitted).toHaveLength(2);
     expect(submitted[0].body).toBeInstanceOf(FormData);

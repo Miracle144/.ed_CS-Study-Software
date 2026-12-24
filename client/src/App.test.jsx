@@ -67,6 +67,18 @@ describe('public and protected routes', () => {
     expect(screen.queryByLabelText('Dashboard navigation')).not.toBeInTheDocument();
   });
 
+  it('lets visitors toggle and persist the theme from the public navbar', async () => {
+    const actor = userEvent.setup();
+
+    renderApp('/');
+
+    await actor.click(screen.getByRole('button', { name: 'Switch to light mode' }));
+
+    expect(document.documentElement.dataset.theme).toBe('light');
+    expect(localStorage.getItem('ed:theme:v1')).toBe('light');
+    expect(screen.getByRole('button', { name: 'Switch to dark mode' })).toBeInTheDocument();
+  });
+
   it('keeps login and registration pages separate from dashboard navigation', () => {
     const { unmount } = renderApp('/login');
     expect(screen.getByRole('heading', { name: 'Welcome back' })).toBeInTheDocument();

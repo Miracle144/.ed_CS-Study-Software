@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { apiRequest } from '../lib/api';
+import { useNotification } from '../context/NotificationContext';
 import useApiData from '../lib/useApiData';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -220,8 +221,8 @@ function FounderVerification({ auditState }) {
 function PublishResource({ courses, coursesLoading }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
   const [selectedFile, setSelectedFile] = useState(null);
+  const notify = useNotification();
 
   async function submit(event) {
     event.preventDefault();
@@ -236,13 +237,15 @@ function PublishResource({ courses, coursesLoading }) {
 
     setSubmitting(true);
     setError('');
-    setNotice('');
     try {
-      await apiRequest('/api/resources', {
+      const { resource } = await apiRequest('/api/resources', {
         method: 'POST',
         body,
       });
-      setNotice('Resource published.');
+      notify({
+        title: 'Resource uploaded',
+        description: resource?.title || selectedFile.name,
+      });
       form.reset();
       setSelectedFile(null);
     } catch (requestError) {
@@ -261,7 +264,6 @@ function PublishResource({ courses, coursesLoading }) {
         </div>
       </div>
       {error && <InlineMessage variant="error">{error}</InlineMessage>}
-      {notice && <InlineMessage>{notice}</InlineMessage>}
       {coursesLoading ? (
         <LoadingState label="Loading courses" />
       ) : courses.length === 0 ? (
@@ -314,7 +316,7 @@ function PublishResource({ courses, coursesLoading }) {
 function PostAnnouncement({ courses, coursesLoading }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const notify = useNotification();
 
   async function submit(event) {
     event.preventDefault();
@@ -325,13 +327,15 @@ function PostAnnouncement({ courses, coursesLoading }) {
 
     setSubmitting(true);
     setError('');
-    setNotice('');
     try {
       await apiRequest('/api/announcements', {
         method: 'POST',
         body: JSON.stringify(body),
       });
-      setNotice('Announcement posted.');
+      notify({
+        title: 'Announcement posted',
+        description: typeof body.title === 'string' ? body.title : '',
+      });
       form.reset();
     } catch (requestError) {
       setError(requestError.message);
@@ -349,7 +353,6 @@ function PostAnnouncement({ courses, coursesLoading }) {
         </div>
       </div>
       {error && <InlineMessage variant="error">{error}</InlineMessage>}
-      {notice && <InlineMessage>{notice}</InlineMessage>}
       <form className="admin-announcement-form" onSubmit={submit}>
         <label className="form-field">
           <span>Announcement title</span>

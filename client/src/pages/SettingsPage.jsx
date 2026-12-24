@@ -1,7 +1,7 @@
 import { Monitor, Moon, Sun } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { DashboardPageHeading } from '../components/DashboardUi';
-import { useTheme } from '../context/ThemeContext';
+import { useTheme } from '../context/useTheme';
 
 const appearanceOptions = [
   {

@@ -1,7 +1,8 @@
-import { Bell, BookOpen, ChevronRight, Clock3 } from 'lucide-react';
+import { BookOpen, ChevronRight, Clock3, Search } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { apiRequest } from '../lib/api';
+import { useNotification } from '../context/NotificationContext';
 import useApiData from '../lib/useApiData';
 import {
   DashboardPageHeading,
@@ -10,6 +11,8 @@ import {
   InlineMessage,
   LoadingState,
 } from '../components/DashboardUi';
+
+const emptyCourses = [];
 
 function CourseCard({ course, pending, onToggleWaitlist }) {
   const comingSoon = course.status === 'coming_soon';
@@ -20,19 +23,19 @@ function CourseCard({ course, pending, onToggleWaitlist }) {
         <span className="course-card-icon" aria-hidden="true">
           {comingSoon ? <Clock3 size={19} /> : <BookOpen size={19} />}
         </span>
+        <span className="course-card-code">{course.code}</span>
         <span className={`status-badge${comingSoon ? ' status-badge-muted' : ''}`}>
           {comingSoon ? 'Coming Soon' : 'Active'}
         </span>
       </div>
-      {comingSoon ? (
-        <h2>{course.code}</h2>
-      ) : (
-        <Link className="course-card-title" to={`/dashboard/courses/${encodeURIComponent(course.code)}`}>
-          <h2>{course.code}</h2>
-          <ChevronRight aria-hidden="true" size={18} />
-        </Link>
-      )}
-      <p className="course-card-description">{course.title}</p>
+      <h2>{course.title}</h2>
+      <p className="course-card-description">
+        {comingSoon
+          ? 'Materials being prepared for this semester.'
+          : course.is_enrolled
+            ? 'Continue with your course materials.'
+            : 'Available to explore this semester.'}
+      </p>
       <div className="course-card-stats">
         <span>{course.resource_count ?? 0} resources</span>
         <span>{course.video_count ?? 0} videos</span>
@@ -40,19 +43,32 @@ function CourseCard({ course, pending, onToggleWaitlist }) {
       <div className="course-card-footer">
         {comingSoon ? (
           <button
-            aria-pressed={Boolean(course.on_waitlist)}
-            className={course.on_waitlist ? 'button button-outline' : 'button button-primary'}
+            aria-busy={pending}
+            aria-checked={Boolean(course.on_waitlist)}
+            aria-label={`Waitlist notifications for ${course.code}`}
+            className={`course-waitlist-toggle${course.on_waitlist ? ' course-waitlist-toggle-active' : ''}`}
             disabled={pending}
             onClick={() => onToggleWaitlist(course)}
+            role="switch"
             type="button"
           >
-            <Bell aria-hidden="true" size={15} />
-            {pending ? 'Updating…' : course.on_waitlist ? 'Leave waitlist' : 'Notify Me'}
+            <span aria-hidden="true" className="course-waitlist-track">
+              <span className="course-waitlist-thumb" />
+            </span>
+            <span>{pending ? 'Updating…' : course.on_waitlist ? 'On waitlist' : 'Notify me'}</span>
           </button>
         ) : (
-          <span className={`enrollment-label${course.is_enrolled ? ' enrollment-label-active' : ''}`}>
-            {course.is_enrolled ? 'Enrolled' : 'Open to explore'}
-          </span>
+          <>
+            <span className={`enrollment-label${course.is_enrolled ? ' enrollment-label-active' : ''}`}>
+              {course.is_enrolled ? 'Enrolled' : 'Open to explore'}
+            </span>
+            <Link
+              className="course-card-open"
+              to={`/dashboard/courses/${encodeURIComponent(course.code)}`}
+            >
+              Open Course <ChevronRight aria-hidden="true" size={16} />
+            </Link>
+          </>
         )}
       </div>
     </article>
@@ -63,7 +79,20 @@ export default function CoursesPage() {
   const { data, setData, loading, error, retry } = useApiData('/api/courses');
   const [pendingCourseId, setPendingCourseId] = useState(null);
   const [actionError, setActionError] = useState('');
-  const courses = data?.courses || [];
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const notify = useNotification();
+  const courses = data?.courses || emptyCourses;
+  const visibleCourses = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase();
+    return courses.filter((course) => {
+      const matchesStatus = statusFilter === 'all'
+        || (statusFilter === 'active' ? course.status === 'active' : course.status === 'coming_soon');
+      const matchesSearch = !query
+        || `${course.code} ${course.title}`.toLocaleLowerCase().includes(query);
+      return matchesStatus && matchesSearch;
+    });
+  }, [courses, search, statusFilter]);
 
   async function toggleWaitlist(course) {
     setPendingCourseId(course.id);
@@ -81,6 +110,13 @@ export default function CoursesPage() {
             : entry
         )),
       }));
+      notify({
+        title: 'Waitlist updated',
+        description: response.on_waitlist
+          ? `You’ll be notified when ${course.code} is available.`
+          : `Waitlist notifications for ${course.code} are off.`,
+        kind: 'info',
+      });
     } catch (requestError) {
       setActionError(requestError.message);
     } finally {
@@ -91,11 +127,41 @@ export default function CoursesPage() {
   return (
     <section className="study-page">
       <DashboardPageHeading
-        description="Browse your curriculum and open the materials for each course."
+        description="Computer Science Department • First Semester"
         eyebrow="Your learning space"
-        title="Courses"
+        title="Courses Overview"
       />
       {actionError && <InlineMessage variant="error">{actionError}</InlineMessage>}
+      <div className="course-catalog-controls">
+        <label className="course-search">
+          <Search aria-hidden="true" size={17} />
+          <span className="sr-only">Search courses</span>
+          <input
+            aria-label="Search courses"
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search courses..."
+            type="search"
+            value={search}
+          />
+        </label>
+        <div aria-label="Course status filters" className="course-status-filters" role="group">
+          {[
+            ['all', 'All Courses'],
+            ['active', 'Active'],
+            ['coming_soon', 'Coming Soon'],
+          ].map(([value, label]) => (
+            <button
+              aria-pressed={statusFilter === value}
+              className={`course-filter-pill${statusFilter === value ? ' course-filter-pill-active' : ''}`}
+              key={value}
+              onClick={() => setStatusFilter(value)}
+              type="button"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
       {loading ? (
         <LoadingState label="Loading courses" />
       ) : error ? (
@@ -105,9 +171,14 @@ export default function CoursesPage() {
           description="Courses will appear here when they are available."
           title="No courses yet"
         />
+      ) : visibleCourses.length === 0 ? (
+        <EmptyState
+          description="Try a different search or course status."
+          title="No courses match your filters"
+        />
       ) : (
         <div className="study-card-grid course-card-grid">
-          {courses.map((course) => (
+          {visibleCourses.map((course) => (
             <CourseCard
               course={course}
               key={course.id}

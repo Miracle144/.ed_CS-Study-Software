@@ -13,12 +13,25 @@ const chatSchema = z.object({
   })).max(100).optional(),
 });
 
+const noteSummarySchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  content: z.string().min(1).max(20000)
+    .refine((content) => content.trim().length > 0),
+});
+
 const systemInstructions = [
   'You are the .ed course AI Tutor.',
   'Teach step by step and explain the reasoning in clear, student-friendly language.',
   'Ground factual answers in the supplied course excerpts.',
   'If the excerpts do not cover the question, clearly say that the uploaded PDFs do not cover it and distinguish any general explanation from course material.',
   'Do not dump a raw final answer without explanation; guide the student through the idea.',
+].join(' ');
+
+const noteSummaryInstructions = [
+  'You are the .ed study-notes assistant.',
+  'Summarize only the student-provided note text faithfully and concisely.',
+  'Preserve important definitions, steps, and formulas without adding unsupported facts.',
+  'Return a clear summary that is useful for revision.',
 ].join(' ');
 
 function getDailyLimit() {
@@ -32,6 +45,42 @@ function getDailyLimit() {
     throw new Error('TUTOR_DAILY_LIMIT must be a positive integer');
   }
   return limit;
+}
+
+async function reserveStudentQuota(pool, userId) {
+  const dailyLimit = getDailyLimit();
+  const result = await pool.query(
+    `INSERT INTO tutor_usage (user_id, usage_date, message_count)
+     VALUES ($1, CURRENT_DATE, 1)
+     ON CONFLICT (user_id, usage_date)
+     DO UPDATE SET message_count = tutor_usage.message_count + 1
+     WHERE tutor_usage.message_count < $2
+     RETURNING message_count, usage_date::text AS usage_date`,
+    [userId, dailyLimit],
+  );
+  return { dailyLimit, reservation: result.rows[0] };
+}
+
+async function releaseStudentQuota(pool, userId, reservation, logger, requestName) {
+  if (!reservation) return;
+
+  try {
+    await pool.query(
+      `UPDATE tutor_usage
+       SET message_count = GREATEST(message_count - 1, 0)
+       WHERE user_id = $1
+         AND usage_date = $2::date`,
+      [userId, reservation.usage_date],
+    );
+  } catch (releaseError) {
+    logger.error(`Failed to release AI Tutor quota after ${requestName} failure`, releaseError);
+  }
+}
+
+function remainingQuota(reservation, dailyLimit) {
+  return reservation
+    ? Math.max(0, dailyLimit - reservation.message_count)
+    : null;
 }
 
 function createTutorRouter({
@@ -95,17 +144,9 @@ function createTutorRouter({
       }
 
       if (req.user.role === 'student') {
-        dailyLimit = getDailyLimit();
-        const quotaResult = await pool.query(
-          `INSERT INTO tutor_usage (user_id, usage_date, message_count)
-           VALUES ($1, CURRENT_DATE, 1)
-           ON CONFLICT (user_id, usage_date)
-           DO UPDATE SET message_count = tutor_usage.message_count + 1
-           WHERE tutor_usage.message_count < $2
-           RETURNING message_count, usage_date::text AS usage_date`,
-          [req.user.id, dailyLimit],
-        );
-        quotaReservation = quotaResult.rows[0];
+        const quota = await reserveStudentQuota(pool, req.user.id);
+        dailyLimit = quota.dailyLimit;
+        quotaReservation = quota.reservation;
         if (!quotaReservation) {
           return res.status(429).json({
             error: "You've reached today's AI Tutor limit. Try again tomorrow.",
@@ -173,27 +214,66 @@ function createTutorRouter({
       return res.status(200).json({
         reply,
         sources: [...sourceMap.values()],
-        remainingToday: quotaReservation
-          ? Math.max(0, dailyLimit - quotaReservation.message_count)
-          : null,
+        remainingToday: remainingQuota(quotaReservation, dailyLimit),
       });
     } catch (error) {
-      if (quotaReservation) {
-        try {
-          await pool.query(
-            `UPDATE tutor_usage
-             SET message_count = GREATEST(message_count - 1, 0)
-             WHERE user_id = $1
-               AND usage_date = $2::date`,
-            [req.user.id, quotaReservation.usage_date],
-          );
-        } catch (releaseError) {
-          logger.error('Failed to release AI Tutor quota after request failure', releaseError);
-        }
-      }
+      await releaseStudentQuota(pool, req.user.id, quotaReservation, logger, 'request');
       logger.error('AI Tutor request failed', error);
       return res.status(502).json({
         error: 'The AI Tutor is temporarily unavailable. Please try again.',
+      });
+    }
+  });
+
+  router.post('/summarize-note', async (req, res) => {
+    const parsed = noteSummarySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: 'Invalid request',
+        details: parsed.error.issues.map(({ path, message }) => ({
+          path: path.join('.'),
+          message,
+        })),
+      });
+    }
+
+    const pool = getPool();
+    let quotaReservation;
+    let dailyLimit;
+
+    try {
+      if (req.user.role === 'student') {
+        const quota = await reserveStudentQuota(pool, req.user.id);
+        dailyLimit = quota.dailyLimit;
+        quotaReservation = quota.reservation;
+        if (!quotaReservation) {
+          return res.status(429).json({
+            error: "You've reached today's AI Tutor limit. Try again tomorrow.",
+          });
+        }
+      }
+
+      const summary = await aiProvider.generateReply({
+        systemPrompt: noteSummaryInstructions,
+        history: [],
+        message: `Note title: ${parsed.data.title}\n\nNote content:\n${parsed.data.content}`,
+      });
+
+      return res.status(200).json({
+        summary,
+        remainingToday: remainingQuota(quotaReservation, dailyLimit),
+      });
+    } catch (error) {
+      await releaseStudentQuota(
+        pool,
+        req.user.id,
+        quotaReservation,
+        logger,
+        'note summary',
+      );
+      logger.error('AI note summary request failed', error);
+      return res.status(502).json({
+        error: 'The AI note summary is temporarily unavailable. Please try again.',
       });
     }
   });

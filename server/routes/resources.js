@@ -43,6 +43,7 @@ const publicResourceFields = [
   'resource_type',
   'academic_session',
   'semester',
+  'file_size_bytes',
   'is_verified',
   'is_published',
   'created_at',
@@ -68,11 +69,15 @@ function invalidRequest(res, error) {
 }
 
 function publicResource(resource) {
-  return Object.fromEntries(
+  const result = Object.fromEntries(
     publicResourceFields
       .filter((field) => resource[field] !== undefined)
       .map((field) => [field, resource[field]]),
   );
+  if (typeof resource.ai_indexed === 'boolean') {
+    result.ai_indexed = resource.ai_indexed;
+  }
+  return result;
 }
 
 function sanitizeFilename(filename) {
@@ -142,7 +147,12 @@ function createResourcesRouter({
     }
 
     const result = await getPool().query(
-      `SELECT ${publicResourceFields.join(', ')}
+      `SELECT ${publicResourceFields.join(', ')},
+              EXISTS (
+                SELECT 1
+                FROM resource_chunks chunk
+                WHERE chunk.resource_id = resources.id
+              ) AS ai_indexed
        FROM resources
        WHERE ${conditions.join('\n         AND ')}
        ORDER BY created_at DESC, title`,
@@ -204,9 +214,10 @@ function createResourcesRouter({
       result = await getPool().query(
         `INSERT INTO resources (
            course_id, uploaded_by, title, description, resource_type,
-           academic_session, semester, r2_object_key, is_verified, is_published
+           academic_session, semester, r2_object_key, file_size_bytes,
+           is_verified, is_published
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE, TRUE)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, TRUE, TRUE)
          RETURNING ${publicResourceFields.join(', ')}`,
         [
           courseId,
@@ -217,6 +228,7 @@ function createResourcesRouter({
           academicSession,
           semester,
           r2ObjectKey,
+          req.file.buffer.length,
         ],
       );
     } catch (error) {
@@ -327,7 +339,9 @@ function createResourcesRouter({
       return res.status(404).json({ error: 'Resource not found' });
     }
 
-    const url = await r2.createDownloadUrl(key, 900);
+    const url = req.query.download === 'true'
+      ? await r2.createDownloadUrl(key, 900, { download: true })
+      : await r2.createDownloadUrl(key, 900);
     return res.status(200).json({ url });
   }));
 

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { NotificationProvider } from './context/NotificationContext';
 import SplashScreen from './components/SplashScreen';
 import DashboardLayout from './layouts/DashboardLayout';
 import DashboardHome from './pages/DashboardPages';
@@ -75,24 +76,26 @@ function AppStartup() {
 export function AppRoutes() {
   return (
     <ThemeProvider>
-      <Routes>
-        <Route path="/" element={<LandingPage />} />
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/register" element={<RegisterPage />} />
-        <Route element={<ProtectedRoute />}>
-          <Route path="/dashboard" element={<DashboardLayout />}>
-            <Route index element={<DashboardHome />} />
-            <Route path="courses" element={<CoursesPage />} />
-            <Route path="courses/:code" element={<CourseDetailPage />} />
-            <Route path="library" element={<LibraryPage />} />
-            <Route path="notes" element={<NotesPage />} />
-            <Route path="updates" element={<UpdatesPage />} />
-            <Route path="settings" element={<SettingsPage />} />
-            <Route path="admin" element={<AdminRoute />} />
+      <NotificationProvider>
+        <Routes>
+          <Route path="/" element={<LandingPage />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<RegisterPage />} />
+          <Route element={<ProtectedRoute />}>
+            <Route path="/dashboard" element={<DashboardLayout />}>
+              <Route index element={<DashboardHome />} />
+              <Route path="courses" element={<CoursesPage />} />
+              <Route path="courses/:code" element={<CourseDetailPage />} />
+              <Route path="library" element={<LibraryPage />} />
+              <Route path="notes" element={<NotesPage />} />
+              <Route path="updates" element={<UpdatesPage />} />
+              <Route path="settings" element={<SettingsPage />} />
+              <Route path="admin" element={<AdminRoute />} />
+            </Route>
           </Route>
-        </Route>
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </NotificationProvider>
     </ThemeProvider>
   );
 }
