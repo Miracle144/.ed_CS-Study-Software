@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -42,6 +42,15 @@ describe('public and protected routes', () => {
     vi.unstubAllGlobals();
   });
 
+  it('ships the study wallpaper and resolves a saved theme before styles paint', () => {
+    const html = readFileSync('index.html', 'utf8');
+
+    expect(existsSync('public/study-wallpaper.jpg')).toBe(true);
+    expect(html).toMatch(/ed:theme:v1/);
+    expect(html).toMatch(/prefers-color-scheme:\s*dark/);
+    expect(html).toMatch(/dataset\.theme/);
+  });
+
   it('shows the standalone landing page and requested course/pricing content', () => {
     renderApp('/');
 
@@ -78,7 +87,7 @@ describe('public and protected routes', () => {
     const primaryRule = styles.match(/\.button-primary\s*\{([^}]*)\}/);
 
     expect(primaryRule).not.toBeNull();
-    expect(primaryRule?.[1]).toMatch(/background-color:\s*#312be8/i);
+    expect(primaryRule?.[1]).toMatch(/background-color:\s*var\(--blue\)/i);
     expect(primaryRule?.[1]).toMatch(/box-shadow:\s*none/i);
     expect(primaryRule?.[1]).not.toMatch(/linear-gradient/);
   });
@@ -125,6 +134,58 @@ describe('public and protected routes', () => {
     await waitFor(() => {
       expect(screen.getByText('Ada Student')).toBeInTheDocument();
     });
+  });
+
+  it('lets an authenticated user select a theme and preserves the Updates route', async () => {
+    localStorage.setItem('ed:auth-token:v1', 'stored-token');
+    fetch.mockImplementation(async (input) => {
+      const url = new URL(input);
+      if (url.pathname === '/api/auth/me') return jsonResponse({ user });
+      if (url.pathname === '/api/announcements') return jsonResponse({ announcements: [] });
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+    const actor = userEvent.setup();
+
+    renderApp('/dashboard/settings');
+
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument();
+    const themeOptions = screen.getByRole('radiogroup', { name: 'Appearance' });
+    expect(themeOptions).toBeInTheDocument();
+    await actor.click(screen.getByRole('radio', { name: /Light Mode/ }));
+
+    await waitFor(() => {
+      expect(document.documentElement.dataset.theme).toBe('light');
+      expect(localStorage.getItem('ed:theme:v1')).toBe('light');
+    });
+
+    expect(screen.getByRole('link', { name: 'Platform updates' })).toHaveAttribute(
+      'href',
+      '/dashboard/updates',
+    );
+    await actor.click(screen.getByRole('link', { name: 'Platform updates' }));
+    expect(await screen.findByRole('heading', { name: 'Updates' })).toBeInTheDocument();
+  });
+
+  it('shows Settings in both dashboard navs and toggles the desktop theme', async () => {
+    localStorage.setItem('ed:auth-token:v1', 'stored-token');
+    fetch.mockResolvedValue(jsonResponse({ user }));
+    const actor = userEvent.setup();
+
+    renderApp('/dashboard');
+
+    await screen.findByText('Ada Student');
+    const desktopNav = screen.getByLabelText('Dashboard navigation');
+    const mobileNav = screen.getByLabelText('Mobile dashboard navigation');
+    expect(desktopNav).toHaveTextContent('Settings');
+    expect(mobileNav).toHaveTextContent('Settings');
+    expect(desktopNav).not.toHaveTextContent('Updates');
+    expect(desktopNav).not.toHaveTextContent('Admin Panel');
+    expect(mobileNav).not.toHaveTextContent('Admin Panel');
+
+    await actor.click(screen.getByRole('button', { name: 'Switch to light mode' }));
+    expect(document.documentElement.dataset.theme).toBe('light');
+    await actor.click(screen.getByRole('button', { name: 'Switch to dark mode' }));
+    expect(document.documentElement.dataset.theme).toBe('dark');
   });
 
   it('registers, stores the returned session, and navigates to dashboard', async () => {
