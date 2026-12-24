@@ -64,12 +64,6 @@ function TutorPanel({ course, resources, initialResourceId }) {
   const [sending, setSending] = useState(false);
 
   useEffect(() => {
-    if (resources.some((resource) => resource.id === initialResourceId)) {
-      setSelectedResourceId(initialResourceId);
-    }
-  }, [initialResourceId, resources]);
-
-  useEffect(() => {
     let active = true;
     apiRequest('/api/tutor/usage')
       .then(({ remainingToday: remaining }) => {
@@ -241,10 +235,6 @@ export default function CourseDetailPage() {
     (resource) => normalizedResourceType(resource.resource_type) !== 'past_questions',
   );
 
-  useEffect(() => {
-    if (requestedTab === 'tutor') setActiveTab('tutor');
-  }, [requestedTab]);
-
   if (loading) {
     return <LoadingState label="Loading course" />;
   }
@@ -283,7 +273,7 @@ export default function CourseDetailPage() {
           role="tab"
           type="button"
         >
-          Resources <span>{resources.length}</span>
+          Resources <span>{courseResources.length}</span>
         </button>
         <button
           aria-label="Videos"

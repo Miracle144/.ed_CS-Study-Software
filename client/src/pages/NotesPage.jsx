@@ -12,7 +12,7 @@ import {
   Underline,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
-import { useNotification } from '../context/NotificationContext';
+import useNotification from '../context/useNotification';
 import useApiData from '../lib/useApiData';
 import {
   DashboardPageHeading,

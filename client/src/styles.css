@@ -2744,15 +2744,19 @@ h3 {
   border: 1px solid var(--border);
   border-left: 2px solid var(--blue);
   border-radius: 18px;
-  background:
-    radial-gradient(ellipse at 86% 0%, rgba(99, 102, 241, 0.08), transparent 38%),
-    radial-gradient(ellipse at 8% 82%, rgba(56, 189, 248, 0.035), transparent 32%),
-    var(--surface);
+  background-color: var(--surface);
+  background-image:
+    linear-gradient(rgba(0, 0, 0, 0.76), rgba(0, 0, 0, 0.82)),
+    url('/study-wallpaper.jpg');
+  background-position: center, center 57%;
+  background-repeat: no-repeat;
+  background-size: cover;
   padding: clamp(18px, 3vw, 28px);
 }
 
 :root[data-theme="light"] .tutor-panel {
-  background: #fff;
+  background-color: #fff;
+  background-image: none;
 }
 
 .tutor-panel-heading {
@@ -2843,7 +2847,7 @@ h3 {
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 14px;
-  background: var(--surface-raised);
+  background: color-mix(in srgb, var(--surface-raised) 90%, transparent);
   padding: 13px;
 }
 
@@ -2859,7 +2863,7 @@ h3 {
   max-width: min(100%, 720px);
   border: 1px solid var(--border);
   border-radius: 14px;
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
   padding: 14px 16px;
 }
 
@@ -2890,12 +2894,22 @@ h3 {
 .tutor-sources {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px 12px;
+  gap: 6px;
   margin: 9px 0 0;
   padding: 0;
   color: var(--blue);
   font-size: 10px;
   list-style: none;
+}
+
+.tutor-sources li {
+  display: inline-flex;
+  min-height: 25px;
+  align-items: center;
+  border: 1px solid color-mix(in srgb, var(--blue) 22%, transparent);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  padding: 3px 9px;
 }
 
 .tutor-thinking {
@@ -2942,7 +2956,6 @@ h3 {
   transform: translateX(-50%);
   backdrop-filter: blur(28px) saturate(180%);
   -webkit-backdrop-filter: blur(28px) saturate(180%);
-  cursor: pointer;
   touch-action: pan-y;
 }
 
@@ -2962,6 +2975,18 @@ h3 {
   place-items: center;
   border: 1px solid color-mix(in srgb, var(--blue) 22%, transparent);
   border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--blue);
+}
+
+.glass-banner-wordmark {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: -0.06em;
+}
+
+.glass-banner-update .glass-banner-icon {
+  border-color: color-mix(in srgb, var(--blue) 25%, transparent);
   background: var(--accent-soft);
   color: var(--blue);
 }

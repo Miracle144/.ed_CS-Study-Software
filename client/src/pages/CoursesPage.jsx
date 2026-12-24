@@ -2,7 +2,7 @@ import { BookOpen, ChevronRight, Clock3, Search } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useMemo, useState } from 'react';
 import { apiRequest } from '../lib/api';
-import { useNotification } from '../context/NotificationContext';
+import useNotification from '../context/useNotification';
 import useApiData from '../lib/useApiData';
 import {
   DashboardPageHeading,

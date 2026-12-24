@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { apiRequest } from '../lib/api';
-import { useNotification } from '../context/NotificationContext';
+import useNotification from '../context/useNotification';
 import useApiData from '../lib/useApiData';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -245,6 +245,7 @@ function PublishResource({ courses, coursesLoading }) {
       notify({
         title: 'Resource uploaded',
         description: resource?.title || selectedFile.name,
+        kind: 'update',
       });
       form.reset();
       setSelectedFile(null);
@@ -335,6 +336,7 @@ function PostAnnouncement({ courses, coursesLoading }) {
       notify({
         title: 'Announcement posted',
         description: typeof body.title === 'string' ? body.title : '',
+        kind: 'update',
       });
       form.reset();
     } catch (requestError) {

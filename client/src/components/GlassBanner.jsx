@@ -36,7 +36,11 @@ export default function GlassBanner({ notification, onDismiss }) {
       role="status"
     >
       <span aria-hidden="true" className="glass-banner-icon">
-        <Icon size={18} />
+        {notification.kind === 'update' ? (
+          <span className="glass-banner-wordmark">.ed</span>
+        ) : (
+          <Icon size={18} />
+        )}
       </span>
       <span className="glass-banner-copy">
         <strong>{notification.title}</strong>

@@ -1,7 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import GlassBanner from '../components/GlassBanner';
+import { NotificationContext } from './notification-context-value';
 
-const NotificationContext = createContext(null);
 const AUTO_DISMISS_MS = 4000;
 
 export function NotificationProvider({ children }) {
@@ -45,10 +45,4 @@ export function NotificationProvider({ children }) {
       <GlassBanner notification={notification} onDismiss={dismiss} />
     </NotificationContext.Provider>
   );
-}
-
-export function useNotification() {
-  const context = useContext(NotificationContext);
-  if (!context) throw new Error('useNotification must be used within a NotificationProvider.');
-  return context;
 }

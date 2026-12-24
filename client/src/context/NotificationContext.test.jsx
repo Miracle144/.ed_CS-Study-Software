@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { NotificationProvider, useNotification } from './NotificationContext';
+import { NotificationProvider } from './NotificationContext';
+import useNotification from './useNotification';
 
 function NotificationControls() {
   const notify = useNotification();

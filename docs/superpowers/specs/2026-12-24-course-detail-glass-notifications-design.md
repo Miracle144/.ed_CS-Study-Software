@@ -30,10 +30,11 @@ Complete Phase 4 of the `.ed` interface redesign by refining course details and 
 ### Global Glass Notifications
 
 - Add a `NotificationProvider` and `useNotification` context/hook. Mount the provider around the application route tree inside the existing theme provider so the banner can use current theme tokens and route changes do not discard it.
-- Render one `GlassBanner` from the provider. A notification payload contains a short title, optional one-line description, and a semantic kind such as success or info.
+- Render one `GlassBanner` from the provider. A notification payload contains a short title, optional one-line description, and a semantic kind such as success, update, info, or error.
 - When another notification arrives while one is visible, replace it immediately with the newer notification. Do not queue stale success messages.
 - Dismiss automatically after approximately four seconds. Reset the timer on replacement. Provide an accessible dismiss button and allow swipe-up dismissal on touch/pointer devices.
 - Use `role="status"` and `aria-live="polite"`. Apply the approved dark/light glass colors, blur, border, shadow, rounded shape, safe-area positioning, and restrained entrance/exit motion. Disable nonessential motion under `prefers-reduced-motion`.
+- Use a green check badge for saves, an `.ed` square badge for admin updates, and restrained status icons for info/error variants.
 - Trigger success banners only after the existing API call succeeds:
   - Note save: `Note saved` with the note title when available.
   - PDF upload: `Resource uploaded` with the published resource title or filename.
