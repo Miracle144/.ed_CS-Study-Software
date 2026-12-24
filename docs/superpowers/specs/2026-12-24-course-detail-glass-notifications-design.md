@@ -24,7 +24,7 @@ Complete Phase 4 of the `.ed` interface redesign by refining course details and 
 - Preserve the existing Resources, Videos, and Tutor views. Add a `Past Questions` tab that filters the already-loaded resource collection using the Library's existing normalization rule: trim and lowercase `resource_type`, then match `past_questions`.
 - Show a clear empty state when the course has no past-question resources. Do not add a backend query or new taxonomy.
 - Refine the Tutor panel with spacious message bubbles, source citation pills, and a quiet prompt composer. Keep the existing selected-resource flow, quick actions, daily quota display, history behavior, and error states intact.
-- Add a low-contrast ambient background only to the Tutor panel in Dark Mode, using an opaque/high-contrast message surface or scrim for legibility. Light Mode remains a clean white surface.
+- Use the supplied `client/public/study-wallpaper.jpg` as a subtle Tutor-panel background only in Dark Mode, with a strong dark scrim and readable message/citation surfaces. Light Mode remains a clean white surface.
 - Keep keyboard focus visible, preserve semantic tabs/panels, and respect reduced-motion preferences.
 
 ### Global Glass Notifications
