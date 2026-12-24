@@ -12,6 +12,7 @@ const coursesRouter = require('./routes/courses');
 const notesRouter = require('./routes/notes');
 const resourcesRouter = require('./routes/resources');
 const paymentsRouter = require('./routes/payments');
+const tutorRouter = require('./routes/tutor');
 
 function createApp({ paymentsRouter: activePaymentsRouter = paymentsRouter } = {}) {
   const app = express();
@@ -39,6 +40,7 @@ function createApp({ paymentsRouter: activePaymentsRouter = paymentsRouter } = {
   app.use('/api/courses', coursesRouter);
   app.use('/api/notes', notesRouter);
   app.use('/api/resources', resourcesRouter);
+  app.use('/api/tutor', tutorRouter);
   app.use('/api/payments', activePaymentsRouter);
 
   return app;

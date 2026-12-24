@@ -69,4 +69,17 @@ async function createDownloadUrl(key, expiresIn = 900) {
   );
 }
 
-module.exports = { uploadPdf, deleteObject, createDownloadUrl };
+async function downloadObject(key) {
+  const config = getConfig();
+  const response = await getClient(config).send(new GetObjectCommand({
+    Bucket: config.bucket,
+    Key: key,
+  }));
+  if (!response.Body) {
+    throw new Error('R2 object response did not contain a body');
+  }
+
+  return Buffer.from(await response.Body.transformToByteArray());
+}
+
+module.exports = { uploadPdf, deleteObject, createDownloadUrl, downloadObject };

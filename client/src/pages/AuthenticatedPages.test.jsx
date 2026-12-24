@@ -96,6 +96,76 @@ describe('authenticated study pages', () => {
     );
   });
 
+  it('uses the course Tutor tab and shows a cited reply and remaining quota', async () => {
+    let chatBody;
+    mockAuthenticatedApi(studentUser, async (url, options = {}) => {
+      if (url.pathname === '/api/courses/COS%20101') {
+        return jsonResponse({
+          course: sampleCourse,
+          resources: [sampleResource],
+          videos: [],
+        });
+      }
+      if (url.pathname === '/api/tutor/usage') {
+        return jsonResponse({ remainingToday: 20 });
+      }
+      if (url.pathname === '/api/tutor/chat') {
+        chatBody = JSON.parse(options.body);
+        return jsonResponse({
+          reply: 'A loop repeats a set of instructions.',
+          sources: [{ resourceId: sampleResource.id, title: sampleResource.title }],
+          remainingToday: 19,
+        });
+      }
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+
+    const actor = userEvent.setup();
+    renderDashboard('/dashboard/courses/COS%20101');
+    const tutorTab = await screen.findByRole('tab', { name: 'Tutor' });
+    expect(tutorTab).toHaveAttribute('id', 'course-tutor-tab');
+    await actor.click(tutorTab);
+
+    expect(await screen.findByRole('tabpanel')).toHaveAttribute('aria-labelledby', 'course-tutor-tab');
+    expect(await screen.findByText('Daily messages left: 20')).toBeInTheDocument();
+    await actor.selectOptions(screen.getByRole('combobox', { name: 'PDF context' }), sampleResource.id);
+    await actor.click(screen.getByRole('button', { name: 'Explain' }));
+
+    expect(await screen.findByText('A loop repeats a set of instructions.')).toBeInTheDocument();
+    expect(screen.getByText('Source: Lecture notes')).toBeInTheDocument();
+    expect(await screen.findByText('Daily messages left: 19')).toBeInTheDocument();
+    expect(chatBody).toMatchObject({
+      courseId: sampleCourse.id,
+      resourceId: sampleResource.id,
+    });
+    expect(chatBody.message).toMatch(/explain/i);
+    expect(chatBody.history).toEqual([]);
+  });
+
+  it('shows the tutor daily-limit response without losing the student message', async () => {
+    mockAuthenticatedApi(studentUser, async (url) => {
+      if (url.pathname === '/api/courses/COS%20101') {
+        return jsonResponse({ course: sampleCourse, resources: [], videos: [] });
+      }
+      if (url.pathname === '/api/tutor/usage') {
+        return jsonResponse({ remainingToday: 0 });
+      }
+      if (url.pathname === '/api/tutor/chat') {
+        return jsonResponse({ error: "You've reached today's AI Tutor limit. Try again tomorrow." }, 429);
+      }
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+
+    const actor = userEvent.setup();
+    renderDashboard('/dashboard/courses/COS%20101');
+    await actor.click(await screen.findByRole('tab', { name: 'Tutor' }));
+    await actor.click(await screen.findByRole('button', { name: 'Quiz me' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/try again tomorrow/i);
+    expect(screen.getByText('Daily messages left: 0')).toBeInTheDocument();
+    expect(screen.getByText(/Quiz me on this course material/)).toBeInTheDocument();
+  });
+
   it('opens a signed PDF from the library and records opened and completed activities', async () => {
     const activityTypes = [];
     const popup = { location: { href: '' }, close: vi.fn() };

@@ -11,14 +11,15 @@ const PDF_BYTES = Buffer.from('%PDF-1.7\nresource');
 
 process.env.JWT_SECRET = JWT_SECRET;
 
-function createApp(pool, r2 = {}) {
+function createApp(pool, r2 = {}, pdfParser, logger = { error() {}, warn() {} }) {
   const { createResourcesRouter } = require('../routes/resources');
   const app = express();
   app.use(express.json());
   app.use('/api/resources', createResourcesRouter({
     getPool: () => pool,
     r2,
-    logger: { error() {} },
+    pdfParser,
+    logger,
   }));
   return app;
 }
@@ -155,7 +156,9 @@ test('resource upload stores the PDF and returns safe verified resource metadata
     async uploadPdf(args) { uploaded = args; },
   };
 
-  await withServer(createApp(pool, r2), async (url) => {
+  await withServer(createApp(pool, r2, {
+    async extractPdfChunks() { return []; },
+  }), async (url) => {
     const response = await fetch(`${url}/api/resources`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token('content_manager')}` },
@@ -177,6 +180,167 @@ test('resource upload stores the PDF and returns safe verified resource metadata
   assert.match(queries[1].sql, /is_published/i);
   assert.equal(queries[1].args[1], USER_ID);
   assert.equal(queries[1].args[7], uploaded.key);
+});
+
+test('resource upload indexes normalized PDF chunks after creating the resource', async () => {
+  const queries = [];
+  const pool = createPool(async (sql, args) => {
+    queries.push({ sql, args });
+    if (/SELECT code FROM courses/i.test(sql)) return { rows: [{ code: 'COS 101' }] };
+    if (/INSERT INTO resources/i.test(sql)) {
+      return { rows: [{ id: RESOURCE_ID, course_id: COURSE_ID, title: 'Lecture notes' }] };
+    }
+    return { rows: [] };
+  });
+  const pdfParser = {
+    async extractPdfChunks() { return ['First extracted chunk', 'Second extracted chunk']; },
+  };
+  const r2 = { async uploadPdf() {} };
+
+  await withServer(createApp(pool, r2, pdfParser), async (url) => {
+    const response = await fetch(`${url}/api/resources`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token('admin')}` },
+      body: uploadForm(),
+    });
+    assert.equal(response.status, 201);
+  });
+
+  const chunkQueries = queries.filter(({ sql }) => /INSERT INTO resource_chunks/i.test(sql));
+  assert.deepEqual(chunkQueries.map(({ args }) => args), [
+    [RESOURCE_ID, COURSE_ID, 0, 'First extracted chunk'],
+    [RESOURCE_ID, COURSE_ID, 1, 'Second extracted chunk'],
+  ]);
+});
+
+test('resource upload succeeds and logs when PDF text extraction fails', async () => {
+  const errors = [];
+  const pool = createPool(async (sql) => {
+    if (/SELECT code FROM courses/i.test(sql)) return { rows: [{ code: 'COS 101' }] };
+    return { rows: [{ id: RESOURCE_ID, course_id: COURSE_ID, title: 'Lecture notes' }] };
+  });
+  const pdfParser = {
+    async extractPdfChunks() { throw new Error('Invalid PDF structure'); },
+  };
+  const r2 = { async uploadPdf() {} };
+  const logger = {
+    error(...args) { errors.push(args); },
+    warn() {},
+  };
+
+  await withServer(createApp(pool, r2, pdfParser, logger), async (url) => {
+    const response = await fetch(`${url}/api/resources`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token('admin')}` },
+      body: uploadForm(),
+    });
+    assert.equal(response.status, 201);
+  });
+  assert.equal(errors.length, 1);
+  assert.match(errors[0][0], /PDF resource indexing failed/i);
+});
+
+test('admin reindex replaces chunks only after extracting PDF text successfully', async () => {
+  const statements = [];
+  let releaseCount = 0;
+  const client = {
+    async query(sql, args) {
+      statements.push({ sql, args });
+      return { rows: [] };
+    },
+    release() { releaseCount += 1; },
+  };
+  const pool = {
+    async query(sql, args) {
+      statements.push({ sql, args });
+      return {
+        rows: [{
+          id: RESOURCE_ID,
+          course_id: COURSE_ID,
+          r2_object_key: 'COS-101/lecture.pdf',
+        }],
+      };
+    },
+    async connect() { return client; },
+  };
+  const r2 = {
+    async downloadObject(key) {
+      assert.equal(key, 'COS-101/lecture.pdf');
+      return PDF_BYTES;
+    },
+  };
+  const pdfParser = {
+    async extractPdfChunks(buffer) {
+      assert.deepEqual(buffer, PDF_BYTES);
+      return ['Reindexed chunk'];
+    },
+  };
+
+  await withServer(createApp(pool, r2, pdfParser), async (url) => {
+    const response = await fetch(`${url}/api/resources/${RESOURCE_ID}/reindex`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token('admin')}` },
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      resource_id: RESOURCE_ID,
+      indexed_chunks: 1,
+    });
+  });
+
+  assert.match(statements[0].sql, /SELECT id,\s*course_id,\s*r2_object_key\s+FROM resources/i);
+  assert.deepEqual(statements.slice(1).map(({ sql }) => sql.trim().split(/\s+/).slice(0, 3).join(' ')), [
+    'BEGIN',
+    'DELETE FROM resource_chunks',
+    'INSERT INTO resource_chunks',
+    'COMMIT',
+  ]);
+  assert.deepEqual(statements[3].args, [RESOURCE_ID, COURSE_ID, 0, 'Reindexed chunk']);
+  assert.equal(releaseCount, 1);
+});
+
+test('resource reindex requires the admin role before querying the database', async () => {
+  let queries = 0;
+  const pool = createPool(async () => {
+    queries += 1;
+    return { rows: [] };
+  });
+
+  await withServer(createApp(pool), async (url) => {
+    const response = await fetch(`${url}/api/resources/${RESOURCE_ID}/reindex`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token('content_manager')}` },
+    });
+    assert.equal(response.status, 403);
+  });
+  assert.equal(queries, 0);
+});
+
+test('admin reindex rejects PDFs without text and keeps existing chunks untouched', async () => {
+  let transactionCount = 0;
+  const pool = {
+    async query() {
+      return { rows: [{ id: RESOURCE_ID, course_id: COURSE_ID, r2_object_key: 'lecture.pdf' }] };
+    },
+    async connect() {
+      transactionCount += 1;
+      throw new Error('Empty extraction must not start a transaction');
+    },
+  };
+  const r2 = { async downloadObject() { return PDF_BYTES; } };
+  const pdfParser = { async extractPdfChunks() { return []; } };
+
+  await withServer(createApp(pool, r2, pdfParser), async (url) => {
+    const response = await fetch(`${url}/api/resources/${RESOURCE_ID}/reindex`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token('admin')}` },
+    });
+
+    assert.equal(response.status, 422);
+    assert.match((await response.json()).error, /existing chunks were kept/i);
+  });
+  assert.equal(transactionCount, 0);
 });
 
 test('resource upload rejects missing or non-PDF files before storage access', async (t) => {

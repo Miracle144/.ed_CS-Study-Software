@@ -5,6 +5,7 @@ const { randomUUID } = require('node:crypto');
 const { z } = require('zod');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const defaultR2 = require('../lib/r2');
+const defaultPdfParser = require('../lib/pdfParser');
 
 const MAX_FILE_SIZE = 25 * 1024 * 1024;
 const uploadPdf = multer({
@@ -87,9 +88,20 @@ function sanitizeCourseCode(code) {
   return code.replace(/[^\w-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
 }
 
+async function insertResourceChunks(queryable, resourceId, courseId, chunks) {
+  for (const [chunkIndex, content] of chunks.entries()) {
+    await queryable.query(
+      `INSERT INTO resource_chunks (resource_id, course_id, chunk_index, content)
+       VALUES ($1, $2, $3, $4)`,
+      [resourceId, courseId, chunkIndex, content],
+    );
+  }
+}
+
 function createResourcesRouter({
   getPool = () => require('../db'),
   r2 = defaultR2,
+  pdfParser = defaultPdfParser,
   logger = console,
 } = {}) {
   const router = express.Router();
@@ -229,7 +241,71 @@ function createResourcesRouter({
       throw new Error('Resource insert did not return the created resource');
     }
 
+    try {
+      const chunks = await pdfParser.extractPdfChunks(req.file.buffer);
+      if (chunks.length === 0) {
+        logger.warn('PDF resource contains no extractable text', { resourceId: resource.id });
+      } else {
+        await insertResourceChunks(getPool(), resource.id, courseId, chunks);
+      }
+    } catch (error) {
+      logger.error('PDF resource indexing failed', error);
+    }
+
     return res.status(201).json({ resource: publicResource(resource) });
+  }));
+
+  router.post('/:id/reindex', requireRole('admin'), asyncRoute(async (req, res) => {
+    const parsedId = resourceIdSchema.safeParse(req.params.id);
+    if (!parsedId.success) {
+      return invalidRequest(res, parsedId.error);
+    }
+
+    const pool = getPool();
+    const resourceResult = await pool.query(
+      `SELECT id, course_id, r2_object_key
+       FROM resources
+       WHERE id = $1`,
+      [parsedId.data],
+    );
+    const resource = resourceResult.rows[0];
+    if (!resource) {
+      return res.status(404).json({ error: 'Resource not found' });
+    }
+
+    let buffer;
+    try {
+      buffer = await r2.downloadObject(resource.r2_object_key);
+    } catch (error) {
+      logger.error('R2 resource download for reindex failed', error);
+      return res.status(502).json({ error: 'Resource file could not be fetched for indexing' });
+    }
+
+    let chunks;
+    try {
+      chunks = await pdfParser.extractPdfChunks(buffer);
+    } catch (error) {
+      logger.error('PDF resource reindex parsing failed', error);
+      return res.status(422).json({ error: 'PDF text could not be extracted; existing chunks were kept' });
+    }
+    if (chunks.length === 0) {
+      return res.status(422).json({ error: 'No extractable PDF text was found; existing chunks were kept' });
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('DELETE FROM resource_chunks WHERE resource_id = $1', [resource.id]);
+      await insertResourceChunks(client, resource.id, resource.course_id, chunks);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    return res.status(200).json({ resource_id: resource.id, indexed_chunks: chunks.length });
   }));
 
   router.get('/:id/file', asyncRoute(async (req, res) => {

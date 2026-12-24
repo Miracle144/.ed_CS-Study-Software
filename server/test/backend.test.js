@@ -148,3 +148,20 @@ test('schema defines the requested tables, account constraints, and course seeds
   assert.match(schema, /PHY 101[^;]*active/is);
   assert.match(schema, /PHY 107[^;]*coming_soon/is);
 });
+
+test('schema and additive migration define AI Tutor chunks, search index, and daily usage', () => {
+  const schema = fs.readFileSync(path.join(__dirname, '..', 'db', 'schema.sql'), 'utf8');
+  const migration = fs.readFileSync(
+    path.join(__dirname, '..', 'db', 'migrations', '20261224_ai_tutor.sql'),
+    'utf8',
+  );
+
+  for (const sql of [schema, migration]) {
+    assert.match(sql, /CREATE TABLE IF NOT EXISTS resource_chunks\b/i);
+    assert.match(sql, /resource_id\s+UUID\s+NOT NULL\s+REFERENCES resources\(id\)\s+ON DELETE CASCADE/i);
+    assert.match(sql, /course_id\s+UUID\s+NOT NULL\s+REFERENCES courses\(id\)\s+ON DELETE CASCADE/i);
+    assert.match(sql, /CREATE INDEX IF NOT EXISTS resource_chunks_content_fts_idx[\s\S]+?USING GIN\s*\(to_tsvector\('english',\s*content\)\)/i);
+    assert.match(sql, /CREATE TABLE IF NOT EXISTS tutor_usage\b/i);
+    assert.match(sql, /UNIQUE\s*\(user_id,\s*usage_date\)/i);
+  }
+});

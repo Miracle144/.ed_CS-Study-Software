@@ -1,7 +1,8 @@
 import { ExternalLink, FileText } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import useApiData from '../lib/useApiData';
+import { apiRequest } from '../lib/api';
 import {
   DashboardPageHeading,
   EmptyState,
@@ -10,6 +11,21 @@ import {
   LoadingState,
 } from '../components/DashboardUi';
 import useResourceFile from '../lib/useResourceFile';
+
+const tutorActions = [
+  {
+    label: 'Explain',
+    prompt: "Explain the key idea in this course's PDFs step by step.",
+  },
+  {
+    label: 'Summarize',
+    prompt: "Summarize the main ideas in this course's PDFs.",
+  },
+  {
+    label: 'Quiz me',
+    prompt: 'Quiz me on this course material one question at a time.',
+  },
+];
 
 function ResourceCard({ resource, onOpen, opening }) {
   return (
@@ -33,6 +49,169 @@ function ResourceCard({ resource, onOpen, opening }) {
         {opening ? 'Opening…' : `Open ${resource.title}`}
       </button>
     </article>
+  );
+}
+
+function TutorPanel({ course, resources }) {
+  const [remainingToday, setRemainingToday] = useState(null);
+  const [usageLoading, setUsageLoading] = useState(true);
+  const [usageError, setUsageError] = useState('');
+  const [selectedResourceId, setSelectedResourceId] = useState('');
+  const [messages, setMessages] = useState([]);
+  const [draft, setDraft] = useState('');
+  const [requestError, setRequestError] = useState('');
+  const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest('/api/tutor/usage')
+      .then(({ remainingToday: remaining }) => {
+        if (active) setRemainingToday(remaining);
+      })
+      .catch((error) => {
+        if (active) setUsageError(error.message);
+      })
+      .finally(() => {
+        if (active) setUsageLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function sendMessage(message) {
+    const trimmedMessage = message.trim();
+    if (!trimmedMessage || sending) return;
+
+    const history = messages.slice(-6).map(({ role, content }) => ({ role, content }));
+    setMessages((current) => [...current, { role: 'user', content: trimmedMessage }]);
+    setDraft('');
+    setRequestError('');
+    setSending(true);
+
+    try {
+      const response = await apiRequest('/api/tutor/chat', {
+        method: 'POST',
+        body: JSON.stringify({
+          courseId: course.id,
+          ...(selectedResourceId ? { resourceId: selectedResourceId } : {}),
+          message: trimmedMessage,
+          history,
+        }),
+      });
+      setMessages((current) => [
+        ...current,
+        {
+          role: 'assistant',
+          content: response.reply,
+          sources: response.sources,
+        },
+      ]);
+      setRemainingToday(response.remainingToday);
+    } catch (error) {
+      setRequestError(error.message);
+      if (error.status === 429) setRemainingToday(0);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  function submitMessage(event) {
+    event.preventDefault();
+    void sendMessage(draft);
+  }
+
+  return (
+    <section aria-label={`${course.code} AI Tutor`} className="tutor-panel">
+      <header className="tutor-panel-heading">
+        <div>
+          <h2>Study this course with AI</h2>
+          <p>Ask for a guided explanation grounded in the uploaded PDFs.</p>
+        </div>
+        <p aria-live="polite" className="tutor-quota">
+          {usageLoading
+            ? 'Checking daily limit…'
+            : remainingToday === null
+              ? 'No daily limit'
+              : `Daily messages left: ${remainingToday}`}
+        </p>
+      </header>
+
+      <label className="tutor-context">
+        <span>PDF context</span>
+        <select
+          aria-label="PDF context"
+          onChange={(event) => setSelectedResourceId(event.target.value)}
+          value={selectedResourceId}
+        >
+          <option value="">All course PDFs</option>
+          {resources.map((resource) => (
+            <option key={resource.id} value={resource.id}>{resource.title}</option>
+          ))}
+        </select>
+      </label>
+
+      <div aria-label="Tutor quick actions" className="tutor-quick-actions">
+        {tutorActions.map(({ label, prompt }) => (
+          <button
+            className="button button-outline tutor-action"
+            disabled={sending}
+            key={label}
+            onClick={() => void sendMessage(prompt)}
+            type="button"
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {usageError && <InlineMessage variant="error">{usageError}</InlineMessage>}
+      {requestError && <InlineMessage variant="error">{requestError}</InlineMessage>}
+
+      <div aria-live="polite" className="tutor-transcript" role="log">
+        {messages.length === 0 ? (
+          <p className="tutor-empty">
+            Choose a prompt or ask a question. If the PDFs don’t cover it, the tutor will say so.
+          </p>
+        ) : messages.map((message, index) => (
+          <article
+            className={`tutor-message tutor-message-${message.role}`}
+            key={`${message.role}-${index}`}
+          >
+            <h3>{message.role === 'assistant' ? '.ed Tutor' : 'You'}</h3>
+            <p>{message.content}</p>
+            {message.sources?.length > 0 && (
+              <ul className="tutor-sources">
+                {message.sources.map((source) => (
+                  <li key={source.resourceId}>Source: {source.title}</li>
+                ))}
+              </ul>
+            )}
+          </article>
+        ))}
+        {sending && <p className="tutor-thinking" role="status">Thinking through this…</p>}
+      </div>
+
+      <form className="tutor-compose" onSubmit={submitMessage}>
+        <label className="tutor-question">
+          <span>Your question</span>
+          <textarea
+            maxLength={2000}
+            onChange={(event) => setDraft(event.target.value)}
+            placeholder="Ask about a concept, example, or formula"
+            value={draft}
+          />
+        </label>
+        <button
+          className="button button-primary tutor-send"
+          disabled={sending || !draft.trim()}
+          type="submit"
+        >
+          {sending ? 'Sending…' : 'Send question'}
+        </button>
+      </form>
+    </section>
   );
 }
 
@@ -77,6 +256,7 @@ export default function CourseDetailPage() {
           aria-controls="course-resources-panel"
           aria-selected={activeTab === 'resources'}
           className={activeTab === 'resources' ? 'content-tab content-tab-active' : 'content-tab'}
+          id="course-resources-tab"
           onClick={() => setActiveTab('resources')}
           role="tab"
           type="button"
@@ -88,11 +268,24 @@ export default function CourseDetailPage() {
           aria-controls="course-videos-panel"
           aria-selected={activeTab === 'videos'}
           className={activeTab === 'videos' ? 'content-tab content-tab-active' : 'content-tab'}
+          id="course-videos-tab"
           onClick={() => setActiveTab('videos')}
           role="tab"
           type="button"
         >
           Videos <span>{videos.length}</span>
+        </button>
+        <button
+          aria-label="Tutor"
+          aria-controls="course-tutor-panel"
+          aria-selected={activeTab === 'tutor'}
+          className={activeTab === 'tutor' ? 'content-tab content-tab-active' : 'content-tab'}
+          id="course-tutor-tab"
+          onClick={() => setActiveTab('tutor')}
+          role="tab"
+          type="button"
+        >
+          Tutor
         </button>
       </div>
       {activeTab === 'resources' ? (
@@ -115,7 +308,7 @@ export default function CourseDetailPage() {
             </div>
           )}
         </div>
-      ) : (
+      ) : activeTab === 'videos' ? (
         <div aria-labelledby="course-videos-tab" className="tab-panel" id="course-videos-panel" role="tabpanel">
           {videos.length === 0 ? (
             <EmptyState
@@ -143,6 +336,15 @@ export default function CourseDetailPage() {
               ))}
             </div>
           )}
+        </div>
+      ) : (
+        <div
+          aria-labelledby="course-tutor-tab"
+          className="tab-panel"
+          id="course-tutor-panel"
+          role="tabpanel"
+        >
+          <TutorPanel course={data.course} resources={resources} />
         </div>
       )}
     </section>
