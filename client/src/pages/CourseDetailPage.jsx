@@ -1,63 +1,74 @@
-import { ExternalLink, FileText } from 'lucide-react';
+import { Bell, BookOpen, ExternalLink, FileText, Search, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useParams, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import useApiData from '../lib/useApiData';
 import { apiRequest } from '../lib/api';
 import { normalizedResourceType } from '../lib/resourceTypes';
 import {
-  DashboardPageHeading,
   EmptyState,
   ErrorState,
   InlineMessage,
   LoadingState,
 } from '../components/DashboardUi';
 import useResourceFile from '../lib/useResourceFile';
+import { useAuth } from '../context/AuthContext';
 
 const tutorActions = [
   {
-    label: 'Explain',
+    label: 'Explain key concepts',
     prompt: "Explain the key idea in this course's PDFs step by step.",
   },
   {
-    label: 'Summarize',
+    label: 'Summarize document',
     prompt: "Summarize the main ideas in this course's PDFs.",
   },
   {
-    label: 'Quiz me',
+    label: 'Quiz me on this resource',
     prompt: 'Quiz me on this course material one question at a time.',
+  },
+  {
+    label: 'Generate flashcards',
+    prompt: 'Create a concise set of question-and-answer flashcards from this course material.',
   },
 ];
 
-function ResourceCard({ resource, onOpen, opening }) {
+function ResourceRow({ resource, active, onSelect, onOpen, opening }) {
   return (
-    <article className="study-card resource-card">
-      <span className="resource-card-icon" aria-hidden="true"><FileText size={18} /></span>
-      <div className="resource-card-content">
-        <h3>{resource.title}</h3>
-        <p>{resource.description || 'Course resource'}</p>
-        <div className="resource-badges">
-          {[resource.resource_type, resource.semester, resource.academic_session]
-            .filter(Boolean)
-            .map((badge) => <span key={badge}>{badge}</span>)}
-        </div>
-      </div>
+    <article className={`course-resource-row${active ? ' course-resource-row-active' : ''}`}>
       <button
-        className="button button-outline"
+        aria-pressed={active}
+        className="course-resource-select"
+        onClick={() => onSelect(resource.id)}
+        type="button"
+      >
+        <span aria-hidden="true" className="course-resource-icon"><FileText size={17} /></span>
+        <span className="course-resource-copy">
+          <strong>{resource.title}</strong>
+          <span>
+            {normalizedResourceType(resource.resource_type) === 'past_questions'
+              ? 'Past questions'
+              : resource.resource_type || 'PDF'}
+            {resource.description ? ` · ${resource.description}` : ''}
+          </span>
+        </span>
+      </button>
+      <button
+        aria-label={`Open ${resource.title}`}
+        className="course-resource-open"
         disabled={opening}
         onClick={() => onOpen(resource)}
         type="button"
       >
-        {opening ? 'Opening…' : `Open ${resource.title}`}
+        <ExternalLink aria-hidden="true" size={15} />
       </button>
     </article>
   );
 }
 
-function TutorPanel({ course, resources, initialResourceId }) {
+function TutorPanel({ course, selectedResourceId }) {
   const [remainingToday, setRemainingToday] = useState(null);
   const [usageLoading, setUsageLoading] = useState(true);
   const [usageError, setUsageError] = useState('');
-  const [selectedResourceId, setSelectedResourceId] = useState(initialResourceId);
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState('');
   const [requestError, setRequestError] = useState('');
@@ -126,9 +137,12 @@ function TutorPanel({ course, resources, initialResourceId }) {
   return (
     <section aria-label={`${course.code} AI Tutor`} className="tutor-panel">
       <header className="tutor-panel-heading">
-        <div>
-          <h2>Study this course with AI</h2>
-          <p>Ask for a guided explanation grounded in the uploaded PDFs.</p>
+        <div className="tutor-title-block">
+          <span aria-hidden="true" className="tutor-status-dot" />
+          <div>
+            <h2>.ed Tutor — AI Assistant</h2>
+            <p>Course-grounded help from your uploaded materials</p>
+          </div>
         </div>
         <p aria-live="polite" className="tutor-quota">
           {usageLoading
@@ -138,22 +152,6 @@ function TutorPanel({ course, resources, initialResourceId }) {
               : `Daily messages left: ${remainingToday}`}
         </p>
       </header>
-
-      <label className="tutor-context">
-        <span>PDF context</span>
-        <select
-          aria-label="PDF context"
-          onChange={(event) => setSelectedResourceId(event.target.value)}
-          value={resources.some((resource) => resource.id === selectedResourceId)
-            ? selectedResourceId
-            : ''}
-        >
-          <option value="">All course PDFs</option>
-          {resources.map((resource) => (
-            <option key={resource.id} value={resource.id}>{resource.title}</option>
-          ))}
-        </select>
-      </label>
 
       <div aria-label="Tutor quick actions" className="tutor-quick-actions">
         {tutorActions.map(({ label, prompt }) => (
@@ -175,7 +173,7 @@ function TutorPanel({ course, resources, initialResourceId }) {
       <div aria-live="polite" className="tutor-transcript" role="log">
         {messages.length === 0 ? (
           <p className="tutor-empty">
-            Choose a prompt or ask a question. If the PDFs don’t cover it, the tutor will say so.
+            Select a document or choose a prompt to get a guided explanation grounded in your course PDFs.
           </p>
         ) : messages.map((message, index) => (
           <article
@@ -198,11 +196,13 @@ function TutorPanel({ course, resources, initialResourceId }) {
 
       <form className="tutor-compose" onSubmit={submitMessage}>
         <label className="tutor-question">
-          <span>Your question</span>
+          <span className="visually-hidden">Your question</span>
           <textarea
             maxLength={2000}
             onChange={(event) => setDraft(event.target.value)}
-            placeholder="Ask about a concept, example, or formula"
+            placeholder={selectedResourceId
+              ? 'Ask about any concept, example, or formula from this PDF...'
+              : 'Ask about any concept, example, or formula from these course materials...'}
             value={draft}
           />
         </label>
@@ -221,19 +221,33 @@ function TutorPanel({ course, resources, initialResourceId }) {
 export default function CourseDetailPage() {
   const { code = '' } = useParams();
   const [searchParams] = useSearchParams();
-  const requestedTab = searchParams.get('tab');
   const requestedResourceId = searchParams.get('resourceId') || '';
   const { data, loading, error, retry } = useApiData(`/api/courses/${encodeURIComponent(code)}`);
-  const [activeTab, setActiveTab] = useState(requestedTab === 'tutor' ? 'tutor' : 'resources');
+  const { user } = useAuth();
+  const [search, setSearch] = useState('');
+  const [resourceFilter, setResourceFilter] = useState('all');
+  const [selectedResourceId, setSelectedResourceId] = useState(requestedResourceId);
   const fileState = useResourceFile();
   const resources = data?.resources || [];
   const videos = data?.videos || [];
-  const pastQuestions = resources.filter(
-    (resource) => normalizedResourceType(resource.resource_type) === 'past_questions',
-  );
-  const courseResources = resources.filter(
-    (resource) => normalizedResourceType(resource.resource_type) !== 'past_questions',
-  );
+  const selectedResource = resources.find((resource) => resource.id === selectedResourceId)
+    || resources[0]
+    || null;
+  const displayedResources = resources.filter((resource) => {
+    const type = normalizedResourceType(resource.resource_type);
+    const matchesType = resourceFilter === 'all'
+      || (resourceFilter === 'past_questions'
+        ? type === 'past_questions'
+        : type !== 'past_questions');
+    const query = search.trim().toLocaleLowerCase();
+    const matchesSearch = !query
+      || `${resource.title} ${resource.description || ''}`.toLocaleLowerCase().includes(query);
+    return matchesType && matchesSearch;
+  });
+
+  useEffect(() => {
+    setSelectedResourceId(requestedResourceId);
+  }, [code, requestedResourceId]);
 
   if (loading) {
     return <LoadingState label="Loading course" />;
@@ -248,158 +262,142 @@ export default function CourseDetailPage() {
   }
 
   return (
-    <section className="study-page">
-      <DashboardPageHeading
-        description={data.course.title}
-        eyebrow="Course materials"
-        title={data.course.code}
-      />
-      {fileState.error && <InlineMessage variant="error">{fileState.error}</InlineMessage>}
-      {fileState.fallback && (
-        <InlineMessage>
-          <a href={fileState.fallback.url} rel="noreferrer" target="_blank">
-            Open {fileState.fallback.title} PDF
+    <section className="course-workspace">
+      <header className="course-workspace-topbar">
+        <nav aria-label="Breadcrumb" className="course-breadcrumb">
+          <Link to="/dashboard/courses">Courses</Link>
+          <span aria-hidden="true">/</span>
+          <h1>{data.course.code} — {data.course.title}</h1>
+        </nav>
+        <div className="course-workspace-actions">
+          <label className="course-material-search">
+            <Search aria-hidden="true" size={15} />
+            <input
+              aria-label="Search course materials"
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search notes, transcripts, or answers..."
+              type="search"
+              value={search}
+            />
+          </label>
+          <Link aria-label="Announcements" className="course-icon-link" to="/dashboard/updates">
+            <Bell aria-hidden="true" size={17} />
+          </Link>
+          <span aria-label={user?.full_name || user?.username || 'Student'} className="course-avatar">
+            {(user?.full_name || user?.username || 'S').slice(0, 1).toUpperCase()}
+          </span>
+          <a className="course-syllabus-link" href="#course-resource-list">
+            View Syllabus
           </a>
-        </InlineMessage>
-      )}
-      <div aria-label={`${data.course.code} content`} className="content-tabs" role="tablist">
-        <button
-          aria-label="Resources"
-          aria-controls="course-resources-panel"
-          aria-selected={activeTab === 'resources'}
-          className={activeTab === 'resources' ? 'content-tab content-tab-active' : 'content-tab'}
-          id="course-resources-tab"
-          onClick={() => setActiveTab('resources')}
-          role="tab"
-          type="button"
-        >
-          Resources <span>{courseResources.length}</span>
-        </button>
-        <button
-          aria-label="Videos"
-          aria-controls="course-videos-panel"
-          aria-selected={activeTab === 'videos'}
-          className={activeTab === 'videos' ? 'content-tab content-tab-active' : 'content-tab'}
-          id="course-videos-tab"
-          onClick={() => setActiveTab('videos')}
-          role="tab"
-          type="button"
-        >
-          Videos <span>{videos.length}</span>
-        </button>
-        <button
-          aria-label="Past Questions"
-          aria-controls="course-past-questions-panel"
-          aria-selected={activeTab === 'past_questions'}
-          className={activeTab === 'past_questions' ? 'content-tab content-tab-active' : 'content-tab'}
-          id="course-past-questions-tab"
-          onClick={() => setActiveTab('past_questions')}
-          role="tab"
-          type="button"
-        >
-          Past Questions <span>{pastQuestions.length}</span>
-        </button>
-        <button
-          aria-label="Tutor"
-          aria-controls="course-tutor-panel"
-          aria-selected={activeTab === 'tutor'}
-          className={activeTab === 'tutor' ? 'content-tab content-tab-active' : 'content-tab'}
-          id="course-tutor-tab"
-          onClick={() => setActiveTab('tutor')}
-          role="tab"
-          type="button"
-        >
-          Tutor
-        </button>
-      </div>
-      {activeTab === 'resources' ? (
-        <div aria-labelledby="course-resources-tab" className="tab-panel" id="course-resources-panel" role="tabpanel">
-          {courseResources.length === 0 ? (
-            <EmptyState
-              description="Verified course resources will appear here."
-              title="No resources yet"
-            />
-          ) : (
-            <div className="study-card-list">
-              {courseResources.map((resource) => (
-                <ResourceCard
-                  key={resource.id}
-                  onOpen={fileState.openResource}
-                  opening={fileState.openingId === resource.id}
-                  resource={resource}
-                />
-              ))}
-            </div>
-          )}
         </div>
-      ) : activeTab === 'videos' ? (
-        <div aria-labelledby="course-videos-tab" className="tab-panel" id="course-videos-panel" role="tabpanel">
-          {videos.length === 0 ? (
-            <EmptyState
-              description="Curated video lessons will appear here."
-              title="No videos yet"
-            />
-          ) : (
-            <div className="study-card-list">
+      </header>
+
+      <div className="course-workspace-grid">
+        <section aria-label="Resources & Documents" className="course-documents-pane">
+          <div className="course-documents-heading">
+            <h2>Resources &amp; Documents</h2>
+            {selectedResource && (
+              <div className="course-active-document">
+                <span aria-hidden="true" className="course-resource-icon"><FileText size={18} /></span>
+                <span>
+                  <strong>{selectedResource.title}</strong>
+                  <small>{selectedResource.resource_type || 'PDF'} <i>• Active</i></small>
+                </span>
+                <BookOpen aria-hidden="true" className="course-active-document-mark" size={16} />
+              </div>
+            )}
+          </div>
+
+          <div className="course-quick-tabs">
+            <span>Resource Lists / Quick Tabs</span>
+            <div aria-label="Filter course resources" className="course-resource-filters">
+              <button
+                aria-pressed={resourceFilter === 'all'}
+                className={resourceFilter === 'all' ? 'course-resource-filter active' : 'course-resource-filter'}
+                onClick={() => setResourceFilter('all')}
+                type="button"
+              >
+                All
+              </button>
+              <button
+                aria-pressed={resourceFilter === 'pdfs'}
+                className={resourceFilter === 'pdfs' ? 'course-resource-filter active' : 'course-resource-filter'}
+                onClick={() => setResourceFilter('pdfs')}
+                type="button"
+              >
+                PDFs
+              </button>
+              <button
+                aria-pressed={resourceFilter === 'past_questions'}
+                className={resourceFilter === 'past_questions' ? 'course-resource-filter active' : 'course-resource-filter'}
+                onClick={() => setResourceFilter('past_questions')}
+                type="button"
+              >
+                Past Questions
+              </button>
+            </div>
+          </div>
+
+          <div className="course-resource-list" id="course-resource-list">
+            {displayedResources.map((resource) => (
+              <ResourceRow
+                active={selectedResource?.id === resource.id}
+                key={resource.id}
+                onOpen={fileState.openResource}
+                onSelect={setSelectedResourceId}
+                opening={fileState.openingId === resource.id}
+                resource={resource}
+              />
+            ))}
+            {displayedResources.length === 0 && resourceFilter === 'past_questions' ? (
+              <p className="course-resource-empty">No past questions are available for this course yet.</p>
+            ) : displayedResources.length === 0 ? (
+              <p className="course-resource-empty">
+                {search ? 'No course documents match your search.' : 'Verified course resources will appear here.'}
+              </p>
+            ) : null}
+          </div>
+
+          <Link className="course-upload-link" to="/dashboard/library">
+            <Upload aria-hidden="true" size={15} />
+            Upload new document
+          </Link>
+
+          {videos.length > 0 && (
+            <section aria-label="Course videos" className="course-video-list">
+              <h3>Video lessons</h3>
               {videos.map((video) => (
-                <article className="study-card video-card" key={video.id}>
-                  <div>
-                    <p className="video-card-position">Lesson {video.position}</p>
-                    <h3>{video.title}</h3>
-                  </div>
-                  <a
-                    aria-label={video.title}
-                    className="button button-outline"
-                    href={video.video_url}
-                    rel="noreferrer"
-                    target="_blank"
-                  >
-                    Watch <ExternalLink aria-hidden="true" size={15} />
-                  </a>
-                </article>
+                <a
+                  href={video.video_url}
+                  key={video.id}
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  <span>{video.title}</span>
+                  <ExternalLink aria-hidden="true" size={13} />
+                </a>
               ))}
-            </div>
+            </section>
           )}
-        </div>
-      ) : activeTab === 'past_questions' ? (
-        <div
-          aria-labelledby="course-past-questions-tab"
-          className="tab-panel"
-          id="course-past-questions-panel"
-          role="tabpanel"
-        >
-          {pastQuestions.length === 0 ? (
-            <EmptyState
-              description="Past-question resources will appear here when they are published."
-              title="No past questions are available for this course yet."
-            />
-          ) : (
-            <div className="study-card-list">
-              {pastQuestions.map((resource) => (
-                <ResourceCard
-                  key={resource.id}
-                  onOpen={fileState.openResource}
-                  opening={fileState.openingId === resource.id}
-                  resource={resource}
-                />
-              ))}
-            </div>
+
+          <div className="course-index-status">
+            <strong>Index Status:</strong>
+            <span>Course materials are ready for AI Tutor</span>
+          </div>
+        </section>
+
+        <div className="course-tutor-column">
+          {fileState.error && <InlineMessage variant="error">{fileState.error}</InlineMessage>}
+          {fileState.fallback && (
+            <InlineMessage>
+              <a href={fileState.fallback.url} rel="noreferrer" target="_blank">
+                Open {fileState.fallback.title} PDF
+              </a>
+            </InlineMessage>
           )}
+          <TutorPanel course={data.course} selectedResourceId={selectedResource?.id || ''} />
         </div>
-      ) : (
-        <div
-          aria-labelledby="course-tutor-tab"
-          className="tab-panel"
-          id="course-tutor-panel"
-          role="tabpanel"
-        >
-          <TutorPanel
-            course={data.course}
-            initialResourceId={requestedResourceId}
-            resources={resources}
-          />
-        </div>
-      )}
+      </div>
     </section>
   );
 }

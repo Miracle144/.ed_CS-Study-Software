@@ -192,13 +192,19 @@ describe('authenticated study pages', () => {
     renderDashboard('/dashboard/courses/COS%20101');
 
     expect(await screen.findByRole('heading', { name: 'COS 101' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Resources' })).toBeInTheDocument();
-    await actor.click(screen.getByRole('tab', { name: 'Videos' }));
+    expect(screen.getByText('Courses')).toBeInTheDocument();
+    expect(screen.getByRole('searchbox', { name: 'Search course materials' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View Syllabus' })).toHaveAttribute(
+      'href',
+      '#course-resource-list',
+    );
+    expect(await screen.findByRole('region', { name: 'Resources & Documents' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'COS 101 AI Tutor' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Generate flashcards' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Intro lecture' })).toHaveAttribute(
       'href',
       'https://video.example/intro',
     );
-    await actor.click(screen.getByRole('tab', { name: 'Resources' }));
     await actor.click(screen.getByRole('button', { name: 'Open Lecture notes' }));
 
     await waitFor(() => {
@@ -211,7 +217,7 @@ describe('authenticated study pages', () => {
     );
   });
 
-  it('shows past-question resources separately and preserves the resource and video tabs', async () => {
+  it('shows the resource library and tutor together with past questions and videos', async () => {
     const pastQuestion = {
       ...sampleResource,
       id: 'resource-past-questions',
@@ -229,16 +235,11 @@ describe('authenticated study pages', () => {
       throw new Error(`Unexpected request: ${url.pathname}`);
     });
 
-    const actor = userEvent.setup();
     renderDashboard('/dashboard/courses/COS%20101');
-    await actor.click(await screen.findByRole('tab', { name: 'Past Questions' }));
-    expect(await screen.findByRole('heading', { name: 'Past Question Pack' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Lecture notes' })).not.toBeInTheDocument();
-
-    await actor.click(screen.getByRole('tab', { name: 'Resources' }));
+    expect(await screen.findByRole('region', { name: 'Resources & Documents' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'COS 101 AI Tutor' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Lecture notes' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Past Question Pack' })).not.toBeInTheDocument();
-    await actor.click(screen.getByRole('tab', { name: 'Videos' }));
+    expect(screen.getByRole('heading', { name: 'Past Question Pack' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Intro lecture' })).toBeInTheDocument();
   });
 
@@ -250,15 +251,13 @@ describe('authenticated study pages', () => {
       throw new Error(`Unexpected request: ${url.pathname}`);
     });
 
-    const actor = userEvent.setup();
     renderDashboard('/dashboard/courses/COS%20101');
-    await actor.click(await screen.findByRole('tab', { name: 'Past Questions' }));
 
     expect(await screen.findByText('No past questions are available for this course yet.'))
       .toBeInTheDocument();
   });
 
-  it('uses the course Tutor tab and shows a cited reply and remaining quota', async () => {
+  it('selects a document and shows a cited tutor reply and remaining quota side-by-side', async () => {
     let chatBody;
     mockAuthenticatedApi(studentUser, async (url, options = {}) => {
       if (url.pathname === '/api/courses/COS%20101') {
@@ -284,14 +283,12 @@ describe('authenticated study pages', () => {
 
     const actor = userEvent.setup();
     renderDashboard('/dashboard/courses/COS%20101');
-    const tutorTab = await screen.findByRole('tab', { name: 'Tutor' });
-    expect(tutorTab).toHaveAttribute('id', 'course-tutor-tab');
-    await actor.click(tutorTab);
 
-    expect(await screen.findByRole('tabpanel')).toHaveAttribute('aria-labelledby', 'course-tutor-tab');
+    expect(await screen.findByRole('region', { name: 'Resources & Documents' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'COS 101 AI Tutor' })).toBeInTheDocument();
     expect(await screen.findByText('Daily messages left: 20')).toBeInTheDocument();
-    await actor.selectOptions(screen.getByRole('combobox', { name: 'PDF context' }), sampleResource.id);
-    await actor.click(screen.getByRole('button', { name: 'Explain' }));
+    await actor.click(screen.getByRole('button', { name: 'Select resource Lecture notes' }));
+    await actor.click(screen.getByRole('button', { name: 'Explain key concepts' }));
 
     expect(await screen.findByText('A loop repeats a set of instructions.')).toBeInTheDocument();
     expect(screen.getByText('Source: Lecture notes')).toBeInTheDocument();
@@ -320,8 +317,8 @@ describe('authenticated study pages', () => {
 
     const actor = userEvent.setup();
     renderDashboard('/dashboard/courses/COS%20101');
-    await actor.click(await screen.findByRole('tab', { name: 'Tutor' }));
-    await actor.click(await screen.findByRole('button', { name: 'Quiz me' }));
+    await screen.findByRole('region', { name: 'COS 101 AI Tutor' });
+    await actor.click(await screen.findByRole('button', { name: 'Quiz me on this resource' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/try again tomorrow/i);
     expect(screen.getByText('Daily messages left: 0')).toBeInTheDocument();
